@@ -20,6 +20,7 @@
 #define DW_2500BASEX			3
 #define DW_AN_C37_1000BASEX		4
 #define DW_10GBASER			5
+#define DW_AN_C37_USXGMII		6
 
 enum dw_xpcs_pcs_version {
 	DW_XPCS_VER_DEFAULT = 0,
@@ -33,6 +34,7 @@ enum dw_xpcs_pcs_id {
 	NXP_SJA1110_XPCS_ID = 0x00000020,
 	NXP_MX95_XPCS_ID = 0x1b3274cd + DW_XPCS_VER_MX95,
 	NXP_MX94_XPCS_ID = 0x1b3274cd + DW_XPCS_VER_MX94,
+	NXP_MX952_XPCS_ID = 0x182d74cd,
 	DW_XPCS_ID = 0x7996ced0,
 	DW_XPCS_ID_MASK = 0xffffffff,
 };

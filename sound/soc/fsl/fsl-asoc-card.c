@@ -148,8 +148,8 @@ static const struct snd_soc_dapm_route audio_map[] = {
 	{"Playback",  NULL, "CPU-Playback"},
 	{"CPU-Capture",  NULL, "Capture"},
 	/* 2nd half -- ASRC DAPM routes */
-	{"CPU-Playback",  NULL, "ASRC-Playback"},
-	{"ASRC-Capture",  NULL, "CPU-Capture"},
+	{"CPU-Playback",  NULL, "ASRCA-Playback"},
+	{"ASRCA-Capture",  NULL, "CPU-Capture"},
 };
 
 static const struct snd_soc_dapm_route audio_map_ac97[] = {
@@ -157,22 +157,22 @@ static const struct snd_soc_dapm_route audio_map_ac97[] = {
 	{"AC97 Playback",  NULL, "CPU AC97 Playback"},
 	{"CPU AC97 Capture",  NULL, "AC97 Capture"},
 	/* 2nd half -- ASRC DAPM routes */
-	{"CPU AC97 Playback",  NULL, "ASRC-Playback"},
-	{"ASRC-Capture",  NULL, "CPU AC97 Capture"},
+	{"CPU AC97 Playback",  NULL, "ASRCA-Playback"},
+	{"ASRCA-Capture",  NULL, "CPU AC97 Capture"},
 };
 
 static const struct snd_soc_dapm_route audio_map_tx[] = {
 	/* 1st half -- Normal DAPM routes */
 	{"Playback",  NULL, "CPU-Playback"},
 	/* 2nd half -- ASRC DAPM routes */
-	{"CPU-Playback",  NULL, "ASRC-Playback"},
+	{"CPU-Playback",  NULL, "ASRCA-Playback"},
 };
 
 static const struct snd_soc_dapm_route audio_map_rx[] = {
 	/* 1st half -- Normal DAPM routes */
 	{"CPU-Capture",  NULL, "Capture"},
 	/* 2nd half -- ASRC DAPM routes */
-	{"ASRC-Capture",  NULL, "CPU-Capture"},
+	{"ASRCA-Capture",  NULL, "CPU-Capture"},
 };
 
 static const struct snd_soc_dapm_route audio_map_esai[] = {
@@ -1248,8 +1248,8 @@ static int fsl_asoc_card_probe(struct platform_device *pdev)
 	 * The notifier is initialized in snd_soc_card_jack_new(), then
 	 * snd_soc_jack_notifier_register can be called.
 	 */
-	if (of_property_read_bool(np, "hp-det-gpios") ||
-	    of_property_read_bool(np, "hp-det-gpio") /* deprecated */) {
+	if (of_property_present(np, "hp-det-gpios") ||
+	    of_property_present(np, "hp-det-gpio") /* deprecated */) {
 		ret = simple_util_init_jack(&priv->card, &priv->hp_jack,
 					    1, NULL, "Headphone Jack");
 		if (ret)
@@ -1258,8 +1258,8 @@ static int fsl_asoc_card_probe(struct platform_device *pdev)
 		snd_soc_jack_notifier_register(&priv->hp_jack.jack, &hp_jack_nb);
 	}
 
-	if (of_property_read_bool(np, "mic-det-gpios") ||
-	    of_property_read_bool(np, "mic-det-gpio") /* deprecated */) {
+	if (of_property_present(np, "mic-det-gpios") ||
+	    of_property_present(np, "mic-det-gpio") /* deprecated */) {
 		ret = simple_util_init_jack(&priv->card, &priv->mic_jack,
 					    0, NULL, "Mic Jack");
 		if (ret)

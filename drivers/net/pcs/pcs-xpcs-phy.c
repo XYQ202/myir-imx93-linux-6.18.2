@@ -96,6 +96,7 @@
 #define PMA_RX_POWER_STATE_CTRL_RX_DISABLE_0	BIT(8)
 #define PMA_MP_12G_16G_25G_RX_CDR_CTRL			0x100AC
 #define PMA_RX_CDR_CTRL_CDR_SSC_EN_0		BIT(4)
+#define PMA_RX_CDR_CTRL_VCO_LOW_FREQ_0		BIT(8)
 #define PMA_MP_12G_16G_25G_RX_ATTN_CTRL			0x100AE
 #define PMA_RX_ATTN_CTRL_RX0_EQ_ATT_LVL_MASK	GENMASK(2, 0)
 #define PMA_RX_ATTN_CTRL_RX0_EQ_ATT_LVL(x)	((x) & GENMASK(2, 0))
@@ -115,6 +116,9 @@
 #define PMA_RX_EQ_CTRL5_RX_ADPT_SEL_0		BIT(0)
 #define PMA_RX_EQ_CTRL5_RX0_ADPT_MODE_MASK	GENMASK(5, 4)
 #define PMA_RX_EQ_CTRL5_RX0_ADPT_MODE(x)	(((x) << 4) & GENMASK(5, 4))
+#define PMA_MP_12G_AFE_DFE_EN_CTRL			0x100BA
+#define PMA_AFE_DFE_EN_CTRL_AFE_EN_0		BIT(0)
+#define PMA_AFE_DFE_EN_CTRL_DFE_EN_0		BIT(4)
 #define PMA_MP_12G_16G_25G_DFE_TAP_CTRL0		0x100BC
 #define PMA_DFE_TAP_CTRL0_DFE_TAP1_0_MASK	GENMASK(7, 0)
 #define PMA_DFE_TAP_CTRL0_DFE_TAP1_0(x)		((x) & GENMASK(7, 0))
@@ -159,6 +163,15 @@
 #define PMA_MPLLA_CTRL2_MPLLA_DIV16P5_CLK_EN	BIT(10)
 #define PMA_MPLLA_CTRL2_MPLLA_TX_CLK_DIV_MASK	GENMASK(12, 11)
 #define PMA_MPLLA_CTRL2_MPLLA_TX_CLK_DIV(x)	(((x) << 11) & GENMASK(12, 11))
+#define PMA_MPLLA_CTRL2_V2_MPLLA_DIV_MULT_MASK	GENMASK(7, 0)
+#define PMA_MPLLA_CTRL2_V2_MPLLA_DIV_MULT(x)	((x) & GENMASK(7, 0))
+#define PMA_MPLLA_CTRL2_V2_MPLLA_DIV8_CLK_EN	BIT(8)
+#define PMA_MPLLA_CTRL2_V2_MPLLA_DIV10_CLK_EN	BIT(9)
+#define PMA_MPLLA_CTRL2_V2_MPLLA_DIV_CLK_EN	BIT(10)
+#define PMA_MPLLA_CTRL2_V2_MPLLA_TX_CLK_DIV_MASK	GENMASK(13, 11)
+#define PMA_MPLLA_CTRL2_V2_MPLLA_TX_CLK_DIV(x)	(((x) << 11) & GENMASK(13, 11))
+#define PMA_MPLLA_CTRL2_V2_MPLLA_DIV16P5_CLK_EN	BIT(14)
+#define PMA_MPLLA_CTRL2_V2_MPLLA_WRD_DIV2_EN	BIT(15)
 #define PMA_MP_12G_16G_MPLLB_CTRL0			0x100E8
 #define PMA_MPLLB_CTRL0_MPLLB_MULTIPLIER_MASK	GENMASK(7, 0)
 #define PMA_MPLLB_CTRL0_MPLLB_MULTIPLIER(x)	((x) & GENMASK(7, 0))
@@ -200,6 +213,7 @@
 #define PMA_MISC_CTRL0_RX_VREF_CTRL_MASK	GENMASK(12, 8)
 #define PMA_MISC_CTRL0_RX_VREF_CTRL(x)		(((x) << 8) & GENMASK(12, 8))
 #define PMA_MP_12G_16G_25G_REF_CLK_CTRL			0x10122
+#define PMA_REF_CLK_CTRL_REF_USE_PAD		BIT(1)
 #define PMA_REF_CLK_CTRL_REF_CLK_DIV2		BIT(2)
 #define PMA_REF_CLK_CTRL_REF_RANGE_MASK		GENMASK(5, 3)
 #define PMA_REF_CLK_CTRL_REF_RANGE(x)		(((x) << 3) & GENMASK(5, 3))
@@ -211,6 +225,8 @@
 #define PMA_MP_16G_25G_VCO_CAL_REF0			0x1012C
 #define PMA_VCO_CAL_REF0_VCO_REF_LD_0_MASK	GENMASK(6, 0)
 #define PMA_VCO_CAL_REF0_VCO_REF_LD_0(x)	((x) & GENMASK(6, 0))
+#define PMA_VCO_CAL_REF0_V2_VCO_REF_LD_0_MASK	GENMASK(5, 0)
+#define PMA_VCO_CAL_REF0_V2_VCO_REF_LD_0(x)	((x) & GENMASK(5, 0))
 #define PMA_MP_12G_16G_25G_MISC_STS			0x10130
 #define PMA_MISC_STS_RX_ADPT_ACK		BIT(12)
 #define PMA_MP_12G_16G_25G_SRAM				0x10136
@@ -251,6 +267,7 @@
 #define MII_STS						0x2
 #define MII_STS_LINK_STS			BIT(2)
 #define MII_DIG_CTRL1					0x10000
+#define MII_DIG_CTRL1_BYP_PWRUP			BIT(1)
 #define MII_DIG_CTRL1_EN_2_5G_MODE		BIT(2)
 #define MII_DIG_CTRL1_CL37_TMR_OVR_RIDE		BIT(3)
 #define MII_DIG_CTRL1_VR_RST			BIT(15)
@@ -357,6 +374,12 @@ void xpcs_phy_reset(struct dw_xpcs *xpcs)
 			PMA_RX_GENCTRL1_RX_RST_0, PMA_RX_GENCTRL1_RX_RST_0);
 }
 
+static void xpcs_modify_an_enable(struct dw_xpcs *xpcs, bool an)
+{
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2, MII_CTRL, MII_CTRL_AN_ENABLE,
+			an ? MII_CTRL_AN_ENABLE : 0);
+}
+
 static void mx95_xpcs_phy_reg_lock(struct dw_xpcs *xpcs)
 {
 	int ret;
@@ -446,6 +469,9 @@ static int xpcs_phy_reg_lock(struct dw_xpcs *xpcs)
 	case NXP_MX94_XPCS_ID:
 		ret = mx94_xpcs_phy_reg_lock(xpcs);
 		break;
+	case NXP_MX952_XPCS_ID:
+		/* No lock mechanism */
+		break;
 	default:
 		dev_err(&xpcs->phydev->dev, "Unknown PMA ID: %d\n", xpcs->info.pma);
 		ret = -ENODEV;
@@ -486,6 +512,9 @@ static int xpcs_phy_reg_unlock(struct dw_xpcs *xpcs)
 		break;
 	case NXP_MX94_XPCS_ID:
 		ret = mx94_xpcs_phy_reg_unlock(xpcs);
+		break;
+	case NXP_MX952_XPCS_ID:
+		/* No lock mechanism */
 		break;
 	default:
 		dev_err(&xpcs->phydev->dev, "Unknown PMA ID: %d\n",
@@ -564,8 +593,7 @@ static int xpcs_phy_common_init_seq_1(struct dw_xpcs *xpcs, bool has_pcs_pma, bo
 	int ret;
 	u8 devad = has_pcs_pma ? MDIO_MMD_PMAPMD : MDIO_MMD_VEND2;
 
-	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2, MII_CTRL, MII_CTRL_AN_ENABLE,
-			an ? MII_CTRL_AN_ENABLE : 0);
+	xpcs_modify_an_enable(xpcs, an);
 	xpcs_phy_modify(xpcs, XPCS_DEV, devad, PMA_MP_12G_16G_25G_TX_GENCTRL0,
 			PMA_TX_GENCTRL0_TX_RST_0, PMA_TX_GENCTRL0_TX_RST_0);
 	xpcs_phy_modify(xpcs, XPCS_DEV, devad, PMA_MP_12G_16G_25G_RX_GENCTRL1,
@@ -1219,6 +1247,242 @@ int imx94_xpcs_phy_sgmii_1g_config(struct dw_xpcs *xpcs)
 	return imx94_xpcs_phy_sgmii_config(xpcs, false);
 }
 
+static int imx952_xpcs_phy_mplla_configuration_sgmii(struct dw_xpcs *xpcs)
+{
+	int ret;
+
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2, MII_DIG_CTRL1,
+			MII_DIG_CTRL1_EN_2_5G_MODE, 0);
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2, MII_CTRL, MII_CTRL_SS13,
+			0);
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2, MII_CTRL, MII_CTRL_SS6,
+			MII_CTRL_SS6);
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_16G_25G_MPLL_CMN_CTRL,
+			PMA_MPLL_CMN_CTRL_MPLLB_SEL_0, 0);
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_16G_25G_REF_CLK_CTRL,
+			PMA_REF_CLK_CTRL_REF_RANGE_MASK,
+			PMA_REF_CLK_CTRL_REF_RANGE(2));
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_16G_25G_REF_CLK_CTRL,
+			PMA_REF_CLK_CTRL_REF_CLK_DIV2,
+			PMA_REF_CLK_CTRL_REF_CLK_DIV2);
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_16G_25G_REF_CLK_CTRL,
+			PMA_REF_CLK_CTRL_REF_MPLLA_DIV2,
+			PMA_REF_CLK_CTRL_REF_MPLLA_DIV2);
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_16G_MPLLA_CTRL0,
+			PMA_MPLLA_CTRL0_MPLLA_MULTIPLIER_MASK,
+			PMA_MPLLA_CTRL0_MPLLA_MULTIPLIER(0x50)); //DEC 80
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2, PMA_MP_16G_MPLLA_CTRL1,
+			PMA_MPLLA_CTRL1_MPLLA_FRACN_CTRL_MASK,
+			PMA_MPLLA_CTRL1_MPLLA_FRACN_CTRL(0));
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_16G_MPLLA_CTRL2,
+			PMA_MPLLA_CTRL2_V2_MPLLA_DIV16P5_CLK_EN, 0);
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_16G_MPLLA_CTRL2,
+			PMA_MPLLA_CTRL2_V2_MPLLA_TX_CLK_DIV_MASK,
+			PMA_MPLLA_CTRL2_V2_MPLLA_TX_CLK_DIV(0x2));
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_16G_MPLLA_CTRL2,
+			PMA_MPLLA_CTRL2_V2_MPLLA_DIV10_CLK_EN,
+			PMA_MPLLA_CTRL2_V2_MPLLA_DIV10_CLK_EN);
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_16G_MPLLA_CTRL2,
+			PMA_MPLLA_CTRL2_V2_MPLLA_DIV8_CLK_EN, 0);
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_16G_MPLLA_CTRL2,
+			PMA_MPLLA_CTRL2_V2_MPLLA_WRD_DIV2_EN, 0);
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2, PMA_MP_16G_MPLLA_CTRL3,
+			PMA_MPLLA_CTRL3_MPLLA_BANDWIDTH_MASK,
+			PMA_MPLLA_CTRL3_MPLLA_BANDWIDTH(0x3f)); //DEC 63
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_16G_25G_VCO_CAL_LD0,
+			PMA_VCO_CAL_LD0_VCO_LD_VAL_0_MASK,
+			PMA_VCO_CAL_LD0_VCO_LD_VAL_0(0x550)); //DEC 1360
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_16G_25G_VCO_CAL_REF0,
+			PMA_VCO_CAL_REF0_V2_VCO_REF_LD_0_MASK,
+			PMA_VCO_CAL_REF0_V2_VCO_REF_LD_0(0x11)); //DEC 17
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_16G_25G_RX_GENCTRL1,
+			PMA_RX_GENCTRL1_RX_DIV16P5_CLK_EN_0, 0);
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_16G_25G_TX_RATE_CTRL,
+			PMA_TX_RATE_CTRL_TX0_RATE_MASK,
+			PMA_TX_RATE_CTRL_TX0_RATE(0x1));
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_16G_25G_RX_RATE_CTRL,
+			PMA_RX_RATE_CTRL_RX0_RATE_MASK,
+			PMA_RX_RATE_CTRL_RX0_RATE(0x3));
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_16G_TX_GENCTRL2,
+			PMA_TX_GENCTRL2_TX0_WIDTH_MASK,
+			PMA_TX_GENCTRL2_TX0_WIDTH(0x1));
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_16G_RX_GENCTRL2,
+			PMA_RX_GENCTRL2_RX0_WIDTH_MASK,
+			PMA_RX_GENCTRL2_RX0_WIDTH(0x1));
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_AFE_DFE_EN_CTRL,
+			PMA_AFE_DFE_EN_CTRL_AFE_EN_0, 0);
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_AFE_DFE_EN_CTRL,
+			PMA_AFE_DFE_EN_CTRL_DFE_EN_0, 0);
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_16G_25G_RX_EQ_CTRL0,
+			PMA_RX_EQ_CTRL0_CTLE_BOOST_0_MASK,
+			PMA_RX_EQ_CTRL0_CTLE_BOOST_0(0x7));
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_16G_25G_DFE_TAP_CTRL0,
+			PMA_DFE_TAP_CTRL0_DFE_TAP1_0_MASK,
+			PMA_DFE_TAP_CTRL0_DFE_TAP1_0(0x0));
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_16G_25G_RX_CDR_CTRL,
+			PMA_RX_CDR_CTRL_VCO_LOW_FREQ_0, 0);
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2, MII_DIG_CTRL1,
+			MII_DIG_CTRL1_VR_RST, MII_DIG_CTRL1_VR_RST);
+
+	ret = xpcs_phy_polling_timeout(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+				       PMA_MP_12G_16G_25G_SRAM,
+				       PMA_SRAM_INIT_DN, 1);
+	if (ret) {
+		dev_err(&xpcs->phydev->dev, "Polling timeout, line: %d\n",
+			__LINE__);
+		goto timeout;
+	}
+
+	mdelay(1);
+
+	xpcs_phy_modify(xpcs, XPCS_PHY_DEV, XPCS_PHY_GLOBAL, GLOBAL_CTRL_EX_0,
+			GLOBAL_CTRL_EX_0_PHY_SRAM_BYPASS,
+			GLOBAL_CTRL_EX_0_PHY_SRAM_BYPASS);
+
+	ret = xpcs_phy_polling_timeout(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+				       MII_DIG_CTRL1, MII_DIG_CTRL1_VR_RST, 0);
+	if (ret) {
+		dev_err(&xpcs->phydev->dev, "Polling timeout, line: %d\n",
+			__LINE__);
+		goto timeout;
+	}
+
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_16G_25G_TX_EQ_CTRL0,
+			PMA_TX_EQ_CTRL0_TX_EQ_PRE_MASK,
+			PMA_TX_EQ_CTRL0_TX_EQ_PRE(0x0));
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_16G_25G_TX_EQ_CTRL0,
+			PMA_TX_EQ_CTRL0_TX_EQ_MAIN_MASK,
+			PMA_TX_EQ_CTRL0_TX_EQ_MAIN(20));
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_16G_25G_TX_EQ_CTRL1,
+			PMA_TX_EQ_CTRL1_TX_EQ_POST_MASK,
+			PMA_TX_EQ_CTRL1_TX_EQ_POST(0x0));
+
+	return 0;
+
+timeout:
+
+	return -ETIMEDOUT;
+}
+
+static int imx952_xpcs_phy_mpll_sel(struct dw_xpcs *xpcs)
+{
+	u16 val;
+	int ret;
+
+	xpcs_phy_modify(xpcs, XPCS_PHY_DEV, XPCS_PHY_GLOBAL, GLOBAL_CTRL_EX_4,
+			GLOBAL_CTRL_EX_4_PHY_PCS_PWR_STABLE,
+			GLOBAL_CTRL_EX_4_PHY_PCS_PWR_STABLE);
+	xpcs_phy_modify(xpcs, XPCS_PHY_DEV, XPCS_PHY_GLOBAL, GLOBAL_CTRL_EX_4,
+			GLOBAL_CTRL_EX_4_PHY_PMA_PWR_STABLE,
+			GLOBAL_CTRL_EX_4_PHY_PMA_PWR_STABLE);
+
+	if (xpcs->sgmii_internal_ref_clk) {
+		xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2, MII_DIG_CTRL1,
+				MII_DIG_CTRL1_BYP_PWRUP,
+				MII_DIG_CTRL1_BYP_PWRUP);
+
+		xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+				PMA_MP_12G_16G_25G_REF_CLK_CTRL,
+				PMA_REF_CLK_CTRL_REF_USE_PAD, 0);
+	}
+
+	/* MPLLA - SGMII 1G; MPLLB - SGMII 2.5G */
+	val = xpcs_phy_read(xpcs, XPCS_PHY_GLOBAL,
+			    XPCS_PHY_REG(GLOBAL_CTRL_EX_0));
+	val &= ~GLOBAL_CTRL_EX_0_MPLLB_SEL;
+	xpcs_phy_write(xpcs, XPCS_PHY_GLOBAL, XPCS_PHY_REG(GLOBAL_CTRL_EX_0),
+		       val);
+
+	if (xpcs->sgmii_internal_ref_clk) {
+		xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2, MII_DIG_CTRL1,
+				MII_DIG_CTRL1_BYP_PWRUP, 0);
+	}
+
+	mdelay(1);
+
+	ret = xpcs_phy_polling_timeout(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+				       PMA_MP_12G_16G_25G_SRAM,
+				       PMA_SRAM_INIT_DN, 1);
+	if (ret) {
+		dev_err(&xpcs->phydev->dev, "Polling timeout, line: %d\n",
+			__LINE__);
+		goto timeout;
+	}
+
+	mdelay(1);
+
+	xpcs_phy_modify(xpcs, XPCS_PHY_DEV, XPCS_PHY_GLOBAL, GLOBAL_CTRL_EX_0,
+			GLOBAL_CTRL_EX_0_PHY_SRAM_BYPASS,
+			GLOBAL_CTRL_EX_0_PHY_SRAM_BYPASS);
+
+	ret = xpcs_phy_polling_timeout(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+				       PCS_CTRL1, PCS_CTRL1_RESET, 0);
+	if (ret) {
+		dev_err(&xpcs->phydev->dev, "Polling timeout, line: %d\n",
+			__LINE__);
+		goto timeout;
+	}
+
+	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2,
+			PMA_MP_12G_16G_MPLLA_CTRL2,
+			PMA_MPLLA_CTRL2_V2_MPLLA_TX_CLK_DIV_MASK,
+			PMA_MPLLA_CTRL2_V2_MPLLA_TX_CLK_DIV(0x2));
+
+	return 0;
+
+timeout:
+
+	return -ETIMEDOUT;
+}
+
+int imx952_xpcs_phy_sgmii_config(struct dw_xpcs *xpcs)
+{
+	int ret;
+
+	ret = imx952_xpcs_phy_mpll_sel(xpcs);
+	if (ret)
+		return ret;
+
+	ret = xpcs_phy_common_init_seq_1(xpcs, false, true);
+	if (ret)
+		return ret;
+
+	ret = imx952_xpcs_phy_mplla_configuration_sgmii(xpcs);
+	if (ret)
+		return ret;
+
+	ret = xpcs_phy_common_init_seq_2(xpcs, false);
+	if (ret)
+		return ret;
+
+	return 0;
+}
+
 static int imx95_xpcs_phy_mplla_configuration_sgmii(struct dw_xpcs *xpcs)
 {
 	int ret;
@@ -1437,11 +1701,11 @@ timeout:
 	return -ETIMEDOUT;
 }
 
-static int imx95_xpcs_phy_xfi_10g_config(struct dw_xpcs *xpcs)
+static int imx95_xpcs_phy_10g_mode_config(struct dw_xpcs *xpcs, bool usxgmii)
 {
 	int ret;
 
-	/* 2 Config MPLL for 10G XGMII */
+	/* 2 Configure MPLL for the selected 10G serial mode */
 	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_PMAPMD, PMA_MP_12G_16G_25G_REF_CLK_CTRL,
 			PMA_REF_CLK_CTRL_REF_RANGE_MASK, PMA_REF_CLK_CTRL_REF_RANGE(6));
 	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_PMAPMD, PMA_MP_12G_16G_25G_REF_CLK_CTRL,
@@ -1494,7 +1758,7 @@ static int imx95_xpcs_phy_xfi_10g_config(struct dw_xpcs *xpcs)
 			PMA_RX_PPM_CTRL0_RX0_CDR_PPM_MAX_MASK,
 			PMA_RX_PPM_CTRL0_RX0_CDR_PPM_MAX(0x12));
 
-	/* 3 Configure LANE0 for 10G XGMII */
+	/* 3 Configure LANE0 for 10G XFI or USXGMII */
 	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_PMAPMD, PMA_MP_16G_25G_TX_MISC_CTRL0,
 			PMA_TX_MISC_CTRL0_TX0_MISC_MASK, PMA_TX_MISC_CTRL0_TX0_MISC(0x0));
 	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_PMAPMD, PMA_MP_12G_16G_25G_TX_RATE_CTRL,
@@ -1504,15 +1768,20 @@ static int imx95_xpcs_phy_xfi_10g_config(struct dw_xpcs *xpcs)
 	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_PMAPMD, PMA_MP_12G_16G_TX_GENCTRL2,
 			PMA_TX_GENCTRL2_TX0_WIDTH_MASK, PMA_TX_GENCTRL2_TX0_WIDTH(0x3));
 	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_PMAPMD, PMA_MP_12G_16G_25G_TX_GENCTRL1,
-			PMA_TX_GENCTRL1_VBOOST_EN_0, PMA_TX_GENCTRL1_VBOOST_EN_0);
+			PMA_TX_GENCTRL1_VBOOST_EN_0,
+			usxgmii ? PMA_TX_GENCTRL1_VBOOST_EN_0 : 0);
 	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_PMAPMD, PMA_MP_12G_16G_25G_TX_BOOST_CTRL,
 			PMA_TX_BOOST_CTRL_TX0_IBOOST_MASK, PMA_TX_BOOST_CTRL_TX0_IBOOST(0xf));
 	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_PMAPMD, PMA_MP_12G_16G_25G_TX_EQ_CTRL0,
 			PMA_TX_EQ_CTRL0_TX_EQ_PRE_MASK, PMA_TX_EQ_CTRL0_TX_EQ_PRE(0));
 	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_PMAPMD, PMA_MP_12G_16G_25G_TX_EQ_CTRL1,
-			PMA_TX_EQ_CTRL1_TX_EQ_POST_MASK, PMA_TX_EQ_CTRL1_TX_EQ_POST(0x20));
+			PMA_TX_EQ_CTRL1_TX_EQ_POST_MASK,
+			usxgmii ? PMA_TX_EQ_CTRL1_TX_EQ_POST(0x20)
+				 : PMA_TX_EQ_CTRL1_TX_EQ_POST(0xc));
 	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_PMAPMD, PMA_MP_12G_16G_25G_TX_EQ_CTRL0,
-			PMA_TX_EQ_CTRL0_TX_EQ_MAIN_MASK, PMA_TX_EQ_CTRL0_TX_EQ_MAIN(0x20));
+			PMA_TX_EQ_CTRL0_TX_EQ_MAIN_MASK,
+			usxgmii ? PMA_TX_EQ_CTRL0_TX_EQ_MAIN(0x20)
+				 : PMA_TX_EQ_CTRL0_TX_EQ_MAIN(0x19));
 	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_PMAPMD, PMA_MP_12G_16G_25G_RX_RATE_CTRL,
 			PMA_RX_RATE_CTRL_RX0_RATE_MASK, PMA_RX_RATE_CTRL_RX0_RATE(0x0));
 	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_PMAPMD, PMA_MP_16G_25G_RX_EQ_CTRL0,
@@ -1556,12 +1825,12 @@ static int imx95_xpcs_phy_xfi_10g_config(struct dw_xpcs *xpcs)
 	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_PMAPMD, PMA_MP_16G_25G_RX_EQ_CTRL5,
 			PMA_RX_EQ_CTRL5_RX0_ADPT_MODE_MASK, PMA_RX_EQ_CTRL5_RX0_ADPT_MODE(0x3));
 
-	/* 4 Configure XPCS for 10G XGMII */
+	/* 4 Configure XPCS for the selected 10G mode */
 	xpcs_write(xpcs, MDIO_MMD_PCS, XPCS_PHY_REG(PCS_CTRL2), 0x0);
 	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_PCS, PCS_DIG_CTRL1, PCS_DIG_CTRL1_USXG_EN,
-			PCS_DIG_CTRL1_USXG_EN);
+			usxgmii ? PCS_DIG_CTRL1_USXG_EN : 0);
 	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_PCS, PCS_KR_CTRL1, PCS_KR_CTRL1_USXG_MODE_MASK,
-			PCS_KR_CTRL1_USXG_MODE(0));
+			usxgmii ? PCS_KR_CTRL1_USXG_MODE(0) : 0);
 	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_PMAPMD, PMA_MP_12G_16G_MPLLA_CTRL0,
 			PMA_MPLLA_CTRL0_MPLLA_MULTIPLIER_MASK,
 			PMA_MPLLA_CTRL0_MPLLA_MULTIPLIER(33));
@@ -1696,13 +1965,28 @@ static int imx95_xpcs_phy_xfi_10g_config(struct dw_xpcs *xpcs)
 	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_PMAPMD, PMA_MP_12G_16G_25G_RX_EQ_CTRL4,
 			PMA_RX_EQ_CTRL4_RX_AD_REQ, 0);
 
-	/* 18 Set the value of Config_Reg to 0 for Clause 37 autonegotiation. */
-	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2, MII_AN_CTRL, MII_AN_CTRL_TX_CONFIG, 0);
+	if (usxgmii) {
+		/* 18 Set the value of Config_Reg to 0 for Clause 37 autonegotiation. */
+		xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2, MII_AN_CTRL,
+				MII_AN_CTRL_TX_CONFIG, 0);
 
-	/* 19 Select XGMII speed */
-	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2, MII_CTRL, MII_CTRL_SS5, 0);
-	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2, MII_CTRL, MII_CTRL_SS6, MII_CTRL_SS6);
-	xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2, MII_CTRL, MII_CTRL_SS13, MII_CTRL_SS13);
+		/* 19 Select XGMII speed */
+		xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2, MII_CTRL, MII_CTRL_SS5, 0);
+		xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2, MII_CTRL, MII_CTRL_SS6,
+				MII_CTRL_SS6);
+		xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2, MII_CTRL, MII_CTRL_SS13,
+				MII_CTRL_SS13);
+
+		/* 20 Enable Clause 37 auto-negotiation. */
+		xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2, MII_AN_CTRL,
+				MII_AN_CTRL_MII_AN_INTR_EN, MII_AN_CTRL_MII_AN_INTR_EN);
+		xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2, MII_LINK_TIMER_CTRL,
+				MII_LINK_TIMER_CTRL_CL37_LINK_TIME_MASK,
+				MII_LINK_TIMER_CTRL_CL37_LINK_TIME(1));
+		xpcs_phy_modify(xpcs, XPCS_DEV, MDIO_MMD_VEND2, MII_DIG_CTRL1,
+				MII_DIG_CTRL1_CL37_TMR_OVR_RIDE,
+				MII_DIG_CTRL1_CL37_TMR_OVR_RIDE);
+	}
 
 	return 0;
 
@@ -1762,13 +2046,42 @@ int imx95_xpcs_phy_xfi_config(struct dw_xpcs *xpcs)
 	if (ret)
 		return ret;
 
-	ret = imx95_xpcs_phy_xfi_10g_config(xpcs);
+	ret = imx95_xpcs_phy_10g_mode_config(xpcs, false);
 	if (ret)
 		return ret;
 
 	ret = xpcs_phy_common_init_seq_2(xpcs, true);
 	if (ret)
 		return ret;
+
+	ret = xpcs_phy_reg_unlock(xpcs);
+	if (ret)
+		return ret;
+
+	return 0;
+}
+
+int imx95_xpcs_phy_usxgmii_config(struct dw_xpcs *xpcs)
+{
+	int ret;
+
+	ret = xpcs_phy_reg_lock(xpcs);
+	if (ret)
+		return ret;
+
+	ret = xpcs_phy_common_init_seq_1(xpcs, true, false);
+	if (ret)
+		return ret;
+
+	ret = imx95_xpcs_phy_10g_mode_config(xpcs, true);
+	if (ret)
+		return ret;
+
+	ret = xpcs_phy_common_init_seq_2(xpcs, true);
+	if (ret)
+		return ret;
+
+	xpcs_modify_an_enable(xpcs, true);
 
 	ret = xpcs_phy_reg_unlock(xpcs);
 	if (ret)
@@ -1804,5 +2117,7 @@ u32 xpcs_phy_get_id(struct dw_xpcs *xpcs)
 
 int xpcs_phy_check_id(u32 id)
 {
-	return id == NXP_MX94_XPCS_ID || id == NXP_MX95_XPCS_ID;
+	return id == NXP_MX94_XPCS_ID ||
+	       id == NXP_MX95_XPCS_ID ||
+	       id == NXP_MX952_XPCS_ID;
 }

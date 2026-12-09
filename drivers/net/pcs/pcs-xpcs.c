@@ -276,6 +276,7 @@ static int xpcs_soft_reset(struct dw_xpcs *xpcs,
 		dev = MDIO_MMD_PCS;
 		break;
 	case DW_AN_C37_SGMII:
+	case DW_AN_C37_USXGMII:
 	case DW_2500BASEX:
 	case DW_AN_C37_1000BASEX:
 		dev = MDIO_MMD_VEND2;
@@ -613,6 +614,7 @@ static unsigned int xpcs_inband_caps(struct phylink_pcs *pcs,
 
 	switch (compat->an_mode) {
 	case DW_AN_C73:
+	case DW_AN_C37_USXGMII:
 		return LINK_INBAND_ENABLE;
 
 	case DW_AN_C37_SGMII:
@@ -633,7 +635,8 @@ static void xpcs_disable(struct phylink_pcs *pcs)
 	struct dw_xpcs *xpcs = phylink_pcs_to_xpcs(pcs);
 
 	if (xpcs && (xpcs->info.pma == NXP_MX95_XPCS_ID ||
-		     xpcs->info.pma == NXP_MX94_XPCS_ID))
+		     xpcs->info.pma == NXP_MX94_XPCS_ID ||
+		     xpcs->info.pma == NXP_MX952_XPCS_ID))
 		xpcs_phy_reset(xpcs);
 }
 
@@ -674,6 +677,7 @@ static void xpcs_pre_config(struct phylink_pcs *pcs, phy_interface_t interface)
 
 	switch (xpcs->info.pma) {
 	case NXP_MX94_XPCS_ID:
+	case NXP_MX952_XPCS_ID:
 		xpcs->pcs.poll = false;
 		xpcs->need_reset = false;
 		break;
@@ -902,6 +906,8 @@ static int xpcs_do_config(struct dw_xpcs *xpcs, phy_interface_t interface,
 			if (ret)
 				return ret;
 		}
+		break;
+	case DW_AN_C37_USXGMII:
 		break;
 	case DW_AN_C37_SGMII:
 		ret = xpcs_config_aneg_c37_sgmii(xpcs, neg_mode);
@@ -1140,6 +1146,32 @@ static int xpcs_get_state_2500basex(struct dw_xpcs *xpcs,
 	return 0;
 }
 
+static int xpcs_get_state_c37_usxgmii(struct dw_xpcs *xpcs,
+				       struct phylink_link_state *state)
+{
+	u16 usxg_an_status;
+	int ret;
+
+	state->link = false;
+	state->speed = SPEED_UNKNOWN;
+	state->duplex = DUPLEX_UNKNOWN;
+	state->pause = 0;
+
+	ret = xpcs_read(xpcs, MDIO_MMD_VEND2, DW_VR_MII_AN_INTR_STS);
+	if (ret < 0)
+		return ret;
+
+	usxg_an_status = FIELD_GET(DW_VR_MII_USX_AN_STS_MASK, ret);
+	if (!(usxg_an_status & BIT(6)))
+		return 0;
+
+	state->link = true;
+	state->an_complete = true;
+	phylink_decode_usxgmii_word(state, usxg_an_status << 7);
+
+	return 0;
+}
+
 static void xpcs_get_state(struct phylink_pcs *pcs, unsigned int neg_mode,
 			   struct phylink_link_state *state)
 {
@@ -1171,6 +1203,12 @@ static void xpcs_get_state(struct phylink_pcs *pcs, unsigned int neg_mode,
 		if (ret)
 			dev_err(&xpcs->mdiodev->dev, "%s returned %pe\n",
 				"xpcs_get_state_c73", ERR_PTR(ret));
+		break;
+	case DW_AN_C37_USXGMII:
+		ret = xpcs_get_state_c37_usxgmii(xpcs, state);
+		if (ret)
+			dev_err(&xpcs->mdiodev->dev, "%s returned %pe\n",
+				"xpcs_get_state_c37_usxgmii", ERR_PTR(ret));
 		break;
 	case DW_AN_C37_SGMII:
 		ret = xpcs_get_state_c37_sgmii(xpcs, state);
@@ -1438,6 +1476,11 @@ static const struct dw_xpcs_compat nxp_sja1110_xpcs_compat[] = {
 
 static const struct dw_xpcs_compat nxp_mx95_xpcs_compat[] = {
 	{
+		.supported = xpcs_usxgmii_features,
+		.interface = PHY_INTERFACE_MODE_USXGMII,
+		.an_mode = DW_AN_C37_USXGMII,
+		.pma_config = imx95_xpcs_phy_usxgmii_config,
+	}, {
 		.supported = xpcs_mx95_10g_features,
 		.interface = PHY_INTERFACE_MODE_10GBASER,
 		.an_mode = DW_10GBASER,
@@ -1471,6 +1514,16 @@ static const struct dw_xpcs_compat nxp_mx94_xpcs_compat[] = {
 	}
 };
 
+static const struct dw_xpcs_compat nxp_mx952_xpcs_compat[] = {
+	{
+		.supported = xpcs_mx94_features,
+		.interface = PHY_INTERFACE_MODE_SGMII,
+		.an_mode = DW_AN_C37_SGMII,
+		.pma_config = imx952_xpcs_phy_sgmii_config,
+	}, {
+	}
+};
+
 static const struct dw_xpcs_desc xpcs_desc_list[] = {
 	{
 		.id = DW_XPCS_ID,
@@ -1492,6 +1545,10 @@ static const struct dw_xpcs_desc xpcs_desc_list[] = {
 		.id = NXP_MX94_XPCS_ID,
 		.mask = DW_XPCS_ID_MASK,
 		.compat = nxp_mx94_xpcs_compat,
+	}, {
+		.id = NXP_MX952_XPCS_ID,
+		.mask = DW_XPCS_ID_MASK,
+		.compat = nxp_mx952_xpcs_compat,
 	},
 };
 
@@ -1773,6 +1830,11 @@ struct phylink_pcs *xpcs_create_mdiodev_with_phy(struct mii_bus *bus,
 		goto err_xpcs;
 	}
 	xpcs->portid = portid;
+
+	if (bus->parent)
+		xpcs->sgmii_internal_ref_clk =
+			device_property_read_bool(bus->parent,
+						  "nxp,sgmii-internal-ref-clk");
 
 	/* xpcs_create() has taken a refcount on the mdiodev if it was
 	 * successful. If xpcs_create() fails, this will free the mdio

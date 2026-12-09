@@ -415,6 +415,9 @@
 			vgen1_reg: vgen1 {
 				regulator-min-microvolt = <800000>;
 				regulator-max-microvolt = <1550000>;
+				regulator-state-mem {
+					regulator-off-in-suspend;
+				};
 			};
 
 			vgen2_reg: vgen2 {
@@ -444,6 +447,9 @@
 			vgen6_reg: vgen6 {
 				regulator-min-microvolt = <1800000>;
 				regulator-max-microvolt = <3300000>;
+				regulator-state-mem {
+					regulator-off-in-suspend;
+				};
 			};
 		};
 	};
@@ -1235,19 +1241,6 @@
 			MX8MQ_IOMUXC_GPIO1_IO02_WDOG1_WDOG_B		0xc6
 		>;
 	};
-};
-
-&vpu_g1 {
-	status = "disabled";
-};
-
-&vpu_g2 {
-	status = "disabled";
-};
-
-&vpu {
-	vpu-supply = <&sw1c_reg>;
-	status = "okay";
 };
 
 &vpu_v4l2 {

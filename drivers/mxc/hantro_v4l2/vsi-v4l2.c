@@ -284,64 +284,60 @@ static struct vsi_v4l2_ctx *get_ctx(unsigned long ctxid)
 	if (mutex_lock_interruptible(&vsi_ctx_array_lock))
 		return NULL;
 
-	ctx  = (struct vsi_v4l2_ctx *)idr_find(&vsi_inst_array, id);
-	if (ctx && (CTX_SEQ_ID(ctx->ctxid)  == seq)) {
-		atomic_inc(&ctx->refcnt);
-		mutex_unlock(&vsi_ctx_array_lock);
-		return ctx;
-	}
+	ctx = (struct vsi_v4l2_ctx *)idr_find(&vsi_inst_array, id);
+	if (ctx && (CTX_SEQ_ID(ctx->ctxid) == seq))
+		kref_get(&ctx->kref);
+	else
+		ctx = NULL;
 
 	mutex_unlock(&vsi_ctx_array_lock);
-	return NULL;
+	return ctx;
+}
+
+static void vsi_ctx_release(struct kref *kref)
+{
+	struct vsi_v4l2_ctx *ctx = container_of(kref, struct vsi_v4l2_ctx, kref);
+
+	trace_vsiv4l2_remove_ctx(ctx, 0);
+	dev_dbg(ctx->dev->dev, "[%llx] release %s instance\n",
+		ctx->ctxid, isencoder(ctx) ? "encoder" : "decoder");
+
+	v4l2_fh_exit(&ctx->fh);
+	return_all_buffers(&ctx->input_que, VB2_BUF_STATE_DONE, 0);
+	return_all_buffers(&ctx->output_que, VB2_BUF_STATE_DONE, 0);
+	removeallcropinfo(ctx);
+	imx_mur_release_v4l2_ctrl(ctx->recorder);
+	vb2_queue_release(&ctx->input_que);
+	vb2_queue_release(&ctx->output_que);
+	v4l2_ctrl_handler_free(&ctx->ctrlhdl);
+	vsi_free_dma(&ctx->custom_qp_map);
+	vsi_free_dma(&ctx->zero_qp_map);
+	imx_mur_destroy_node(ctx->recorder);
+
+	v4l2_klog(LOGLVL_BRIEF, "free ctx %llx", ctx->ctxid);
+	kfree(ctx);
 }
 
 static void put_ctx(struct vsi_v4l2_ctx *ctx)
 {
-	if (atomic_dec_return(&ctx->refcnt) == 0) {
-		trace_vsiv4l2_remove_ctx(ctx, 0);
-		dev_dbg(ctx->dev->dev, "[%llx] release %s instance\n",
-			ctx->ctxid, isencoder(ctx) ? "encoder" : "decoder");
-		imx_mur_destroy_node(ctx->recorder);
-		v4l2_klog(LOGLVL_BRIEF, "free ctx %llx", ctx->ctxid);
-		kfree(ctx);
-	}
+	kref_put(&ctx->kref, vsi_ctx_release);
 }
 
 static void release_ctx(struct vsi_v4l2_ctx *ctx, int notifydaemon, struct file *filp)
 {
-	int ret = 0;
-
 	if (notifydaemon == 1 && test_bit(CTX_FLAG_DAEMONLIVE_BIT, &ctx->flag)) {
 		if (isdecoder(ctx))
-			ret = vsiv4l2_execcmd(ctx, V4L2_DAEMON_VIDIOC_DESTROY_DEC, NULL);
+			vsiv4l2_execcmd(ctx, V4L2_DAEMON_VIDIOC_DESTROY_DEC, NULL);
 		else
-			ret = vsiv4l2_execcmd(ctx, V4L2_DAEMON_VIDIOC_DESTROY_ENC, NULL);
+			vsiv4l2_execcmd(ctx, V4L2_DAEMON_VIDIOC_DESTROY_ENC, NULL);
 	}
 
-	if (mutex_lock_interruptible(&vsi_ctx_array_lock))
-		return;
+	mutex_lock(&vsi_ctx_array_lock);
 	idr_remove(&vsi_inst_array, CTX_ARRAY_ID(ctx->ctxid));
 	mutex_unlock(&vsi_ctx_array_lock);
 
-	/*vsi_vpu_buf obj is freed here, together with all buffer memory */
-	if (mutex_lock_interruptible(&ctx->ctxlock))
-		return;
-	return_all_buffers(&ctx->input_que, VB2_BUF_STATE_DONE, 0);
-	return_all_buffers(&ctx->output_que, VB2_BUF_STATE_DONE, 0);
-	removeallcropinfo(ctx);
-
-	imx_mur_release_v4l2_ctrl(ctx->recorder);
-
-	vb2_queue_release(&ctx->input_que);
-	vb2_queue_release(&ctx->output_que);
-	v4l2_ctrl_handler_free(&ctx->ctrlhdl);
-	if (filp) {
+	if (filp)
 		v4l2_fh_del(&ctx->fh, filp);
-		v4l2_fh_exit(&ctx->fh);
-	}
-	vsi_free_dma(&ctx->custom_qp_map);
-	vsi_free_dma(&ctx->zero_qp_map);
-	mutex_unlock(&ctx->ctxlock);
 
 	put_ctx(ctx);
 }
@@ -375,7 +371,7 @@ struct vsi_v4l2_ctx *vsi_create_ctx(void)
 		ctx->ctxid |= (ctx_seqid << 32);
 		v4l2_klog(LOGLVL_BRIEF, "create ctx with %llx", ctx->ctxid);
 	}
-	atomic_set(&ctx->refcnt, 1);
+	kref_init(&ctx->kref);
 	mutex_unlock(&vsi_ctx_array_lock);
 	init_waitqueue_head(&ctx->retbuf_queue);
 	init_waitqueue_head(&ctx->capoffdone_queue);
@@ -571,16 +567,18 @@ int vsi_v4l2_handleerror(unsigned long ctxid, int error)
 
 int vsi_v4l2_send_reschange(struct vsi_v4l2_ctx *ctx)
 {
-	struct v4l2_event event;
+	static const struct v4l2_event event = {
+		.type = V4L2_EVENT_SOURCE_CHANGE,
+		.u.src_change.changes = V4L2_EVENT_SRC_CH_RESOLUTION,
+	};
 
-	trace_vsiv4l2_source_change(&ctx->mediacfg, ctx->ctxid, ctx->src_change);
-	dev_dbg(ctx->dev->dev, "[%llx] source change: %dx%d %d bits, %d dpbs, change 0x%x\n",
+	trace_vsiv4l2_source_change(&ctx->mediacfg, ctx->ctxid);
+	dev_dbg(ctx->dev->dev, "[%llx] source change: %dx%d %d bits, %d dpbs\n",
 		ctx->ctxid,
 		ctx->mediacfg.decparams.dec_info.io_buffer.srcwidth,
 		ctx->mediacfg.decparams.dec_info.io_buffer.srcheight,
 		ctx->mediacfg.src_pixeldepth,
-		ctx->mediacfg.minbuf_4capture,
-		ctx->src_change);
+		ctx->mediacfg.minbuf_4capture);
 
 	if (!ctx->reschanged_need_notify) {
 		if (ctx->need_capture_on)
@@ -590,15 +588,9 @@ int vsi_v4l2_send_reschange(struct vsi_v4l2_ctx *ctx)
 
 	vsi_v4l2_update_decfmt(ctx);
 
-	memset((void *)&event, 0, sizeof(struct v4l2_event));
-	event.type = V4L2_EVENT_SOURCE_CHANGE;
-	event.u.src_change.changes = V4L2_EVENT_SRC_CH_RESOLUTION;
-	if (ctx->src_change == V4L2_EVENT_SRC_CH_COLORSPACE)
-		event.u.src_change.changes = V4L2_EVENT_SRC_CH_COLORSPACE;
 	v4l2_event_queue_fh(&ctx->fh, &event);
 	ctx->reschanged_need_notify = false;
 	ctx->reschange_notified = true;
-	ctx->src_change = 0;
 
 	if (ctx->need_capture_on) {
 		int ret;
@@ -646,7 +638,7 @@ int vsi_v4l2_notify_reschange(struct vsi_v4l2_msg *pmsg)
 		pcfg->sizeimagedst_bkup = pmsg->params.dec_params.io_buffer.OutBufSize;
 		if (vsi_dec_updatevui(&pmsg->params.dec_params.dec_info.dec_info,
 				      &pcfg->decparams.dec_info.dec_info))
-			ctx->src_change |= V4L2_EVENT_SRC_CH_COLORSPACE;
+			v4l2_klog(LOGLVL_BRIEF, "%llx colorspace change\n", ctx->ctxid);
 		set_bit(CTX_FLAG_SRCCHANGED_BIT, &ctx->flag);
 		if ((ctx->status == DEC_STATUS_DECODING || ctx->status == DEC_STATUS_DRAINING)
 			&& !list_empty(&ctx->output_que.done_list)) {
@@ -796,7 +788,7 @@ int vsi_v4l2_handle_cropchange(struct vsi_v4l2_msg *pmsg)
 	return 0;
 }
 
-static bool vsi_v4l2_dec_in_source_change(struct vsi_v4l2_ctx *ctx)
+bool vsi_v4l2_dec_in_source_change(struct vsi_v4l2_ctx *ctx)
 {
 	if (test_bit(CTX_FLAG_DELAY_SRCCHANGED_BIT, &ctx->flag))
 		return true;
@@ -854,7 +846,7 @@ int vsi_v4l2_bufferdone(struct vsi_v4l2_msg *pmsg)
 			goto out;
 		}
 		vq = &ctx->input_que;
-		vb = vq->bufs[inbufidx];
+		vb = vb2_get_buffer(vq, inbufidx);
 		if (!vb) {
 			v4l2_klog(LOGLVL_ERROR, "%llx:%s:%lx:%d:%d, input vb is NULL pointer\n",
 				  ctx->ctxid, __func__, ctx->flag, inbufidx,
@@ -906,7 +898,7 @@ int vsi_v4l2_bufferdone(struct vsi_v4l2_msg *pmsg)
 		if (bytesused[0] > 0)
 			ctx->frameidx++;
 		vq = &ctx->output_que;
-		vb = vq->bufs[outbufidx];
+		vb = vb2_get_buffer(vq, outbufidx);
 		if (!vb) {
 			v4l2_klog(LOGLVL_ERROR, "%llx:%s:%lx:%d:%d, output vb is NULL pointer\n",
 				  ctx->ctxid, __func__, ctx->flag, outbufidx,

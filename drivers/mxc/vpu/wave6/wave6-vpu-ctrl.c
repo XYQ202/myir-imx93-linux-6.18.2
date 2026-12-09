@@ -42,6 +42,15 @@ static bool wave6_cooling_disable;
 module_param(wave6_cooling_disable, bool, 0644);
 MODULE_PARM_DESC(wave6_cooling_disable, "enable or disable cooling");
 
+#define call_read_reg(entity, args...)					\
+	((entity)->read_reg ? (entity)->read_reg((entity)->dev, ##args) : 0)
+
+#define call_void_op(entity, op, args...)				\
+	do {								\
+		if ((entity) && (entity)->op)					\
+			(entity)->op((entity)->dev, ##args);		\
+	} while (0)
+
 #define dprintk(dev, fmt, arg...)					\
 	do {								\
 		if (debug)						\
@@ -164,12 +173,12 @@ static void wave6_vpu_ctrl_free_loger(struct vpu_ctrl *ctrl)
 static void wave6_vpu_ctrl_start_loger(struct vpu_ctrl *ctrl, struct wave6_vpu_entity *entity)
 {
 	if (enable_fwlog)
-		entity->write_reg(entity->dev, W6_NXP_SW_UART_LOGER, (u32)ctrl->loger_buf.daddr);
+		call_void_op(entity, write_reg, W6_NXP_SW_UART_LOGER, (u32)ctrl->loger_buf.daddr);
 }
 
 static void wave6_vpu_ctrl_stop_loger(struct vpu_ctrl *ctrl, struct wave6_vpu_entity *entity)
 {
-	entity->write_reg(entity->dev, W6_NXP_SW_UART_LOGER, 0);
+	call_void_op(entity, write_reg, W6_NXP_SW_UART_LOGER, 0);
 }
 
 static int wave6_vpu_loger_show(struct seq_file *s, void *data)
@@ -253,23 +262,53 @@ static void wave6_vpu_ctrl_writel(struct device *dev, u32 addr, u32 data)
 	writel(data, ctrl->reg_base + addr);
 }
 
+/*
+ * Size actually handed to the DMA coherent allocator.
+ *
+ * wave6 cores are limited to 32-bit DMA, so coherent allocations must land in
+ * ZONE_DMA. On imx95 nearly all of ZONE_DMA is the reserved CMA area; the
+ * non-CMA remainder is tiny and fragments under heavy decode-session churn,
+ * so small allocations (e.g. the FBC/MV aux tables) start failing.
+ * dma_alloc_contiguous() only serves the default CMA pool when
+ * size > PAGE_SIZE (see "if (size <= PAGE_SIZE) return NULL"); a request of a
+ * single page or less falls back to the buddy allocator and misses CMA.
+ *
+ * The reserved CMA on imx95 already satisfies the 32-bit constraint, so pad
+ * sub-page allocations up to two pages to force them through CMA and off the
+ * exhausted non-CMA ZONE_DMA path. vb->size is left untouched because the
+ * hardware derives table offsets from it; only the size passed to
+ * dma_alloc_coherent()/dma_free_coherent() (and the matching memory-usage
+ * accounting) is padded, and both alloc and free use this same deterministic
+ * helper so the free size always matches the alloc size.
+ */
+static size_t wave6_dma_alloc_size(size_t size)
+{
+	if (size <= PAGE_SIZE)
+		return 2 * PAGE_SIZE;
+
+	return size;
+}
+
 int wave6_alloc_dma(struct device *dev, struct vpu_buf *vb)
 {
+	size_t dma_size;
 	void *vaddr;
 	dma_addr_t daddr;
 
 	if (!vb || !vb->size)
 		return -EINVAL;
 
-	vaddr = dma_alloc_coherent(dev, vb->size, &daddr, GFP_KERNEL);
+	dma_size = wave6_dma_alloc_size(vb->size);
+
+	vaddr = dma_alloc_coherent(dev, dma_size, &daddr, GFP_KERNEL);
 	if (!vaddr)
 		return -ENOMEM;
 
 	if (vb->recorder) {
 		if (vb->label)
-			imx_mur_long_new_and_add(vb->recorder, vb->size, vb->label);
+			imx_mur_long_new_and_add(vb->recorder, dma_size, vb->label);
 		else
-			imx_mur_long_add(vb->recorder, vb->size);
+			imx_mur_long_add(vb->recorder, dma_size);
 	}
 
 	vb->vaddr = vaddr;
@@ -282,17 +321,21 @@ EXPORT_SYMBOL_GPL(wave6_alloc_dma);
 
 void wave6_free_dma(struct vpu_buf *vb)
 {
+	size_t dma_size;
+
 	if (!vb || !vb->size || !vb->vaddr)
 		return;
 
+	dma_size = wave6_dma_alloc_size(vb->size);
+
 	if (vb->recorder) {
 		if (vb->label)
-			imx_mur_long_sub_and_del(vb->recorder, vb->size);
+			imx_mur_long_sub_and_del(vb->recorder, dma_size);
 		else
-			imx_mur_long_sub(vb->recorder, vb->size);
+			imx_mur_long_sub(vb->recorder, dma_size);
 	}
 
-	dma_free_coherent(vb->dev, vb->size, vb->vaddr, vb->daddr);
+	dma_free_coherent(vb->dev, dma_size, vb->vaddr, vb->daddr);
 	memset(vb, 0, sizeof(*vb));
 }
 EXPORT_SYMBOL_GPL(wave6_free_dma);
@@ -335,6 +378,9 @@ static int wave6_vpu_ctrl_wait_busy(struct wave6_vpu_entity *entity)
 {
 	u32 val;
 
+	if (!entity || !entity->read_reg)
+		return -EINVAL;
+
 	return read_poll_timeout(entity->read_reg, val, !val,
 				 W6_VPU_POLL_DELAY_US, W6_VPU_POLL_TIMEOUT,
 				 false, entity->dev, W6_VPU_BUSY_STATUS);
@@ -342,10 +388,13 @@ static int wave6_vpu_ctrl_wait_busy(struct wave6_vpu_entity *entity)
 
 static int wave6_vpu_ctrl_check_result(struct wave6_vpu_entity *entity)
 {
-	if (entity->read_reg(entity->dev, W6_RET_SUCCESS))
+	if (!entity)
+		return -EINVAL;
+
+	if (call_read_reg(entity, W6_RET_SUCCESS))
 		return 0;
 
-	return entity->read_reg(entity->dev, W6_RET_FAIL_REASON);
+	return call_read_reg(entity, W6_RET_FAIL_REASON);
 }
 
 static u32 wave6_vpu_ctrl_get_code_buf_size(struct vpu_ctrl *ctrl)
@@ -378,13 +427,15 @@ static int wave6_vpu_ctrl_init_vpu(struct vpu_ctrl *ctrl)
 	struct wave6_vpu_entity *entity = ctrl->current_entity;
 	int ret;
 
+	if (!entity)
+		return -EINVAL;
+
 	dprintk(ctrl->dev, "cold boot vpu\n");
 
-	entity->write_reg(entity->dev, W6_VPU_BUSY_STATUS, 1);
-	entity->write_reg(entity->dev, W6_CMD_INIT_VPU_SEC_AXI_BASE_CORE0,
-				       ctrl->sram_buf.dma_addr);
-	entity->write_reg(entity->dev, W6_CMD_INIT_VPU_SEC_AXI_SIZE_CORE0,
-				       ctrl->sram_buf.size);
+	call_void_op(entity, write_reg, W6_VPU_BUSY_STATUS, 1);
+	call_void_op(entity, write_reg, W6_CMD_INIT_VPU_SEC_AXI_BASE_CORE0,
+		     ctrl->sram_buf.dma_addr);
+	call_void_op(entity, write_reg, W6_CMD_INIT_VPU_SEC_AXI_SIZE_CORE0, ctrl->sram_buf.size);
 	wave6_vpu_ctrl_writel(ctrl->dev, W6_COMMAND_GB, W6_CMD_INIT_VPU);
 	wave6_vpu_ctrl_writel(ctrl->dev, W6_VPU_REMAP_CORE_START_GB, 1);
 
@@ -405,11 +456,8 @@ static int wave6_vpu_ctrl_init_vpu(struct vpu_ctrl *ctrl)
 
 static void wave6_vpu_ctrl_on_boot(struct wave6_vpu_entity *entity)
 {
-	if (!entity->on_boot)
-		return;
-
 	if (!entity->booted) {
-		entity->on_boot(entity->dev);
+		call_void_op(entity, on_boot);
 		entity->booted = true;
 	}
 }
@@ -421,9 +469,9 @@ static void wave6_vpu_ctrl_clear_firmware_buffers(struct vpu_ctrl *ctrl,
 
 	dprintk(ctrl->dev, "clear firmware work buffers\n");
 
-	entity->write_reg(entity->dev, W6_VPU_BUSY_STATUS, 1);
-	entity->write_reg(entity->dev, W6_COMMAND, W6_CMD_INIT_WORK_BUF);
-	entity->write_reg(entity->dev, W6_VPU_HOST_INT_REQ, 1);
+	call_void_op(entity, write_reg, W6_VPU_BUSY_STATUS, 1);
+	call_void_op(entity, write_reg, W6_COMMAND, W6_CMD_INIT_WORK_BUF);
+	call_void_op(entity, write_reg, W6_VPU_HOST_INT_REQ, 1);
 
 	ret = wave6_vpu_ctrl_wait_busy(entity);
 	if (ret) {
@@ -475,7 +523,7 @@ int wave6_vpu_ctrl_require_buffer(struct device *dev, struct wave6_vpu_entity *e
 	if (!ctrl || !entity)
 		return -EINVAL;
 
-	size = entity->read_reg(entity->dev, W6_CMD_SET_CTRL_WORK_BUF_SIZE);
+	size = call_read_reg(entity, W6_CMD_SET_CTRL_WORK_BUF_SIZE);
 	if (!size)
 		return 0;
 
@@ -486,11 +534,11 @@ int wave6_vpu_ctrl_require_buffer(struct device *dev, struct wave6_vpu_entity *e
 		goto exit;
 
 	pbuf = &ctrl->buffers[ctrl->required_buffer_count];
-	entity->write_reg(entity->dev, W6_CMD_SET_CTRL_WORK_BUF_ADDR, pbuf->daddr);
+	call_void_op(entity, write_reg, W6_CMD_SET_CTRL_WORK_BUF_ADDR, pbuf->daddr);
 	ctrl->required_buffer_count++;
 	ret = 0;
 exit:
-	entity->write_reg(entity->dev, W6_CMD_SET_CTRL_WORK_BUF_SIZE, 0);
+	call_void_op(entity, write_reg, W6_CMD_SET_CTRL_WORK_BUF_SIZE, 0);
 
 	return ret;
 }
@@ -547,6 +595,15 @@ static void wave6_vpu_ctrl_load_firmware(const struct firmware *fw, void *contex
 	u32 product_code;
 	int ret;
 
+	if (!entity) {
+		dev_err(ctrl->dev, "No vpu core.\n");
+		mutex_lock(&ctrl->ctrl_lock);
+		wave6_vpu_ctrl_set_state(ctrl, WAVE6_VPU_STATE_OFF);
+		mutex_unlock(&ctrl->ctrl_lock);
+		release_firmware(fw);
+		return;
+	}
+
 	ret = pm_runtime_resume_and_get(ctrl->dev);
 	if (ret) {
 		dev_err(ctrl->dev, "pm runtime resume fail, ret = %d\n", ret);
@@ -571,7 +628,7 @@ static void wave6_vpu_ctrl_load_firmware(const struct firmware *fw, void *contex
 		goto exit;
 	}
 
-	product_code = entity->read_reg(entity->dev, W6_VPU_RET_PRODUCT_VERSION);
+	product_code = call_read_reg(entity, W6_VPU_RET_PRODUCT_VERSION);
 	if (!PRODUCT_CODE_W_SERIES(product_code)) {
 		dev_err(ctrl->dev, "unknown product : %08x\n", product_code);
 		ret = -EINVAL;
@@ -610,10 +667,10 @@ static int wave6_vpu_ctrl_sleep(struct vpu_ctrl *ctrl, struct wave6_vpu_entity *
 
 	dprintk(ctrl->dev, "sleep firmware\n");
 
-	entity->write_reg(entity->dev, W6_VPU_BUSY_STATUS, 1);
-	entity->write_reg(entity->dev, W6_CMD_INSTANCE_INFO, 0);
-	entity->write_reg(entity->dev, W6_COMMAND, W6_CMD_SLEEP_VPU);
-	entity->write_reg(entity->dev, W6_VPU_HOST_INT_REQ, 1);
+	call_void_op(entity, write_reg, W6_VPU_BUSY_STATUS, 1);
+	call_void_op(entity, write_reg, W6_CMD_INSTANCE_INFO, 0);
+	call_void_op(entity, write_reg, W6_COMMAND, W6_CMD_SLEEP_VPU);
+	call_void_op(entity, write_reg, W6_VPU_HOST_INT_REQ, 1);
 
 	ret = wave6_vpu_ctrl_wait_busy(entity);
 	if (ret) {
@@ -642,11 +699,10 @@ static int wave6_vpu_ctrl_wakeup(struct vpu_ctrl *ctrl, struct wave6_vpu_entity 
 
 	wave6_vpu_ctrl_remap_code_buffer(ctrl);
 
-	entity->write_reg(entity->dev, W6_VPU_BUSY_STATUS, 1);
-	entity->write_reg(entity->dev, W6_CMD_INIT_VPU_SEC_AXI_BASE_CORE0,
-				       ctrl->sram_buf.dma_addr);
-	entity->write_reg(entity->dev, W6_CMD_INIT_VPU_SEC_AXI_SIZE_CORE0,
-				       ctrl->sram_buf.size);
+	call_void_op(entity, write_reg, W6_VPU_BUSY_STATUS, 1);
+	call_void_op(entity, write_reg, W6_CMD_INIT_VPU_SEC_AXI_BASE_CORE0,
+		     ctrl->sram_buf.dma_addr);
+	call_void_op(entity, write_reg, W6_CMD_INIT_VPU_SEC_AXI_SIZE_CORE0, ctrl->sram_buf.size);
 	wave6_vpu_ctrl_writel(ctrl->dev, W6_COMMAND_GB, W6_CMD_WAKEUP_VPU);
 	wave6_vpu_ctrl_writel(ctrl->dev, W6_VPU_REMAP_CORE_START_GB, 1);
 
@@ -677,7 +733,7 @@ static int wave6_vpu_ctrl_try_boot(struct vpu_ctrl *ctrl, struct wave6_vpu_entit
 	if (reload_firmware)
 		wave6_vpu_ctrl_set_state(ctrl, WAVE6_VPU_STATE_OFF);
 
-	if (entity->read_reg(entity->dev, W6_VPU_VCPU_CUR_PC)) {
+	if (call_read_reg(entity, W6_VPU_VCPU_CUR_PC)) {
 		dprintk(ctrl->dev, "try boot directly as firmware is running\n");
 		wave6_vpu_ctrl_boot_done(ctrl, ctrl->state == WAVE6_VPU_STATE_SLEEP);
 		return 0;
@@ -771,6 +827,9 @@ void wave6_vpu_ctrl_put_sync(struct device *dev, struct wave6_vpu_entity *entity
 	if (!ctrl)
 		return;
 
+	if (!entity || !entity->dev || !entity->read_reg || !entity->write_reg)
+		return;
+
 	if (entity == ctrl->current_entity)
 		wave6_vpu_ctrl_wait_done(dev);
 
@@ -781,7 +840,7 @@ void wave6_vpu_ctrl_put_sync(struct device *dev, struct wave6_vpu_entity *entity
 
 	list_del_init(&entity->list);
 	if (list_empty(&ctrl->entities)) {
-		if (!entity->read_reg(entity->dev, W6_VPU_VCPU_CUR_PC))
+		if (!call_read_reg(entity, W6_VPU_VCPU_CUR_PC))
 			wave6_vpu_ctrl_set_state(ctrl, WAVE6_VPU_STATE_OFF);
 		else
 			wave6_vpu_ctrl_sleep(ctrl, entity);
@@ -977,7 +1036,7 @@ static void wave6_cooling_init(struct vpu_ctrl *ctrl)
 
 	ctrl->clk_id = -1;
 	for (i = 0; i < ctrl->num_clks; i++) {
-		if (!strcmp("vpu", ctrl->clks[i].id)) {
+		if (ctrl->clks[i].id && !strcmp("vpu", ctrl->clks[i].id)) {
 			ctrl->clk_id = i;
 			break;
 		}
@@ -1184,20 +1243,9 @@ static int wave6_vpu_ctrl_runtime_resume(struct device *dev)
 }
 #endif
 
-#ifdef CONFIG_PM_SLEEP
-static int wave6_vpu_ctrl_suspend(struct device *dev)
-{
-	return 0;
-}
-
-static int wave6_vpu_ctrl_resume(struct device *dev)
-{
-	return 0;
-}
-#endif
 static const struct dev_pm_ops wave6_vpu_ctrl_pm_ops = {
 	SET_RUNTIME_PM_OPS(wave6_vpu_ctrl_runtime_suspend, wave6_vpu_ctrl_runtime_resume, NULL)
-	SET_SYSTEM_SLEEP_PM_OPS(wave6_vpu_ctrl_suspend, wave6_vpu_ctrl_resume)
+	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
 };
 
 static const struct of_device_id wave6_ctrl_ids[] = {

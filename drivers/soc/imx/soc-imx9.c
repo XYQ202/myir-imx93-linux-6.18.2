@@ -90,6 +90,8 @@ static __maybe_unused const struct of_device_id imx9_soc_match[] = {
 	{ .compatible = "fsl,imx93", },
 	{ .compatible = "fsl,imx94", },
 	{ .compatible = "fsl,imx95", },
+	{ .compatible = "fsl,imx952", },
+	{ .compatible = "fsl,imx937", },
 	{ }
 };
 

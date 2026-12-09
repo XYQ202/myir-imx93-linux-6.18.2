@@ -2,13 +2,14 @@
 
 /*
  * Copyright (C) 2016 Freescale Semiconductor, Inc.
- * Copyright 2017-2019,2023,2025 NXP
+ * Copyright 2017-2019,2023,2025,2026 NXP
  */
 
 #include <linux/io.h>
 #include <linux/kernel.h>
 #include <linux/sizes.h>
 
+#include <drm/drm_atomic.h>
 #include <drm/drm_blend.h>
 
 #include "dpu95.h"
@@ -54,10 +55,13 @@ enum dpu95_lb_shadow_sel {
 struct dpu95_layerblend {
 	void __iomem *pec_base;
 	void __iomem *base;
+	struct list_head node;
 	unsigned int id;
 	unsigned int index;
 	enum dpu95_link_id link_id;
 	struct dpu95_soc *dpu;
+	const struct dpu95_layerblend_ops *ops;
+	struct drm_private_obj *manager;
 };
 
 static const enum dpu95_link_id dpu95_lb_link_id[] = {
@@ -174,13 +178,14 @@ void dpu95_lb_pec_dynamic_sec_sel(struct dpu95_layerblend *lb,
 				  enum dpu95_link_id sec)
 {
 	struct dpu95_soc *dpu = lb->dpu;
+	const struct dpu95_data *data = dpu->data;
 	int i;
 
 	for (i = 0; i < ARRAY_SIZE(sec_sels); i++) {
 		if (sec_sels[i] == sec) {
 			dpu95_pec_lb_write_mask(lb, PIXENGCFG_DYNAMIC,
 					PIXENGCFG_DYNAMIC_SEC_SEL_MASK,
-					sec << PIXENGCFG_DYNAMIC_SEC_SEL_SHIFT);
+					data->link_id_map[sec] << PIXENGCFG_DYNAMIC_SEC_SEL_SHIFT);
 			return;
 		}
 	}
@@ -261,13 +266,13 @@ struct dpu95_layerblend *dpu95_lb_get(struct dpu95_soc *dpu, unsigned int id)
 	struct dpu95_layerblend *lb;
 	int i;
 
-	for (i = 0; i < ARRAY_SIZE(dpu->lb); i++) {
+	for (i = 0; i < dpu->lb_cnt; i++) {
 		lb = dpu->lb[i];
 		if (lb->id == id)
 			break;
 	}
 
-	if (i == ARRAY_SIZE(dpu->lb))
+	if (i == dpu->lb_cnt)
 		return ERR_PTR(-EINVAL);
 
 	return lb;
@@ -283,6 +288,37 @@ void dpu95_lb_hw_init(struct dpu95_soc *dpu, unsigned int index)
 	dpu95_lb_shdldsel(lb, BOTH);
 	dpu95_lb_shdtoksel(lb, BOTH);
 	dpu95_lb_enable_shden(lb);
+}
+
+static struct drm_private_obj *dpu95_lb_get_manager(struct dpu95_layerblend *lb)
+{
+	return lb->manager;
+}
+
+static void dpu95_lb_set_manager(struct dpu95_layerblend *lb,
+				 struct drm_private_obj *manager)
+{
+	lb->manager = manager;
+}
+
+static const struct dpu95_layerblend_ops dpu95_lb_ops = {
+	.get_manager = dpu95_lb_get_manager,
+	.set_manager = dpu95_lb_set_manager,
+};
+
+const struct dpu95_layerblend_ops *dpu95_lb_get_ops(struct dpu95_layerblend *lb)
+{
+	return lb->ops;
+}
+
+struct dpu95_layerblend *dpu95_lb_get_from_list(struct list_head *l)
+{
+	return container_of(l, struct dpu95_layerblend, node);
+}
+
+void dpu95_lb_add_to_list(struct dpu95_layerblend *lb, struct list_head *l)
+{
+	list_add(&lb->node, l);
 }
 
 int dpu95_lb_init(struct dpu95_soc *dpu, unsigned int index,
@@ -309,6 +345,7 @@ int dpu95_lb_init(struct dpu95_soc *dpu, unsigned int index,
 	lb->id = id;
 	lb->index = index;
 	lb->link_id = dpu95_lb_link_id[index];
+	lb->ops = &dpu95_lb_ops;
 
 	return 0;
 }

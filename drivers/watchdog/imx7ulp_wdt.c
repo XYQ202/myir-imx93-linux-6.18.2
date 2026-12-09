@@ -241,11 +241,6 @@ static const struct watchdog_info imx7ulp_wdt_info = {
 		    WDIOF_MAGICCLOSE,
 };
 
-static bool imx7ulp_wdt_is_running(struct imx7ulp_wdt_device *wdt)
-{
-       return readl(wdt->base + WDOG_CS) & WDOG_CS_EN;
-}
-
 static int _imx7ulp_wdt_init(struct imx7ulp_wdt_device *wdt, unsigned int timeout, unsigned int cs)
 {
 	u32 val;
@@ -281,7 +276,7 @@ init_out:
 	return ret;
 }
 
-static int imx7ulp_wdt_init(struct imx7ulp_wdt_device *wdt, unsigned int timeout, bool keep_enable)
+static int imx7ulp_wdt_init(struct imx7ulp_wdt_device *wdt, unsigned int timeout)
 {
 	/* enable 32bit command sequence and reconfigure */
 	u32 val = WDOG_CS_CMD32EN | WDOG_CS_CLK | WDOG_CS_UPDATE |
@@ -295,9 +290,7 @@ static int imx7ulp_wdt_init(struct imx7ulp_wdt_device *wdt, unsigned int timeout
 
 	if (wdt->ext_reset)
 		val |= WDOG_CS_INT_EN;
-    if (keep_enable) {
-        val |= WDOG_CS_EN;
-	}
+
 	if (readl(wdt->base + WDOG_CS) & WDOG_CS_EN) {
 		set_bit(WDOG_HW_RUNNING, &wdt->wdd.status);
 		val |= WDOG_CS_EN;
@@ -321,7 +314,6 @@ static int imx7ulp_wdt_probe(struct platform_device *pdev)
 	struct imx7ulp_wdt_device *imx7ulp_wdt;
 	struct device *dev = &pdev->dev;
 	struct watchdog_device *wdog;
-	bool hw_running;
 	int ret;
 
 	imx7ulp_wdt = devm_kzalloc(dev, sizeof(*imx7ulp_wdt), GFP_KERNEL);
@@ -342,7 +334,7 @@ static int imx7ulp_wdt_probe(struct platform_device *pdev)
 
 	/* The WDOG may need to do external reset through dedicated pin */
 	imx7ulp_wdt->ext_reset = of_property_read_bool(dev->of_node, "fsl,ext-reset-output");
-	hw_running = imx7ulp_wdt_is_running(imx7ulp_wdt);
+
 	wdog = &imx7ulp_wdt->wdd;
 	wdog->info = &imx7ulp_wdt_info;
 	wdog->ops = &imx7ulp_wdt_ops;
@@ -355,16 +347,13 @@ static int imx7ulp_wdt_probe(struct platform_device *pdev)
 	watchdog_stop_on_reboot(wdog);
 	watchdog_stop_on_unregister(wdog);
 	watchdog_set_drvdata(wdog, imx7ulp_wdt);
+	watchdog_set_nowayout(wdog, nowayout);
 
 	imx7ulp_wdt->hw = of_device_get_match_data(dev);
-	ret = imx7ulp_wdt_init(imx7ulp_wdt, wdog->timeout * imx7ulp_wdt->hw->wdog_clock_rate, hw_running);
+	ret = imx7ulp_wdt_init(imx7ulp_wdt, wdog->timeout * imx7ulp_wdt->hw->wdog_clock_rate);
 	if (ret)
 		return ret;
-	if (hw_running) {
-        set_bit(WDOG_HW_RUNNING, &imx7ulp_wdt->wdd.status);
-        set_bit(WDOG_ACTIVE, &imx7ulp_wdt->wdd.status);
-        imx7ulp_wdt_ping(&imx7ulp_wdt->wdd);
-    }
+
 	return devm_watchdog_register_device(dev, wdog);
 }
 
@@ -392,7 +381,7 @@ static int __maybe_unused imx7ulp_wdt_resume_noirq(struct device *dev)
 		return ret;
 
 	if (watchdog_active(&imx7ulp_wdt->wdd)) {
-		imx7ulp_wdt_init(imx7ulp_wdt, timeout, true);
+		imx7ulp_wdt_init(imx7ulp_wdt, timeout);
 		imx7ulp_wdt_start(&imx7ulp_wdt->wdd);
 		imx7ulp_wdt_ping(&imx7ulp_wdt->wdd);
 	}

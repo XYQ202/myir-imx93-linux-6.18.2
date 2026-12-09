@@ -34,6 +34,12 @@
 
 #define MAX96724_XTAL_CLOCK		25000000ULL
 
+static const char *const max96724_supplies[] = {
+	"v1p8",	 /* 1.8V supply */
+	"v3p3",	 /* 3.3V supply */
+	"v12p0", /* 12V supply  */
+};
+
 enum max96724_data_type {
 	MAX96724_DT_EMBEDDED		= 0x12,
 	MAX96724_DT_YUV422_8BIT		= 0x1E,
@@ -55,7 +61,6 @@ enum max96724_gmsl_speed {
 	MAX96724_GMSL_3G		= 1,
 	MAX96724_GMSL_6G		= 2,
 };
-
 
 enum max96724_i2c_speed {
 	MAX96724_I2C_BPS_9920,
@@ -671,52 +676,6 @@ static int __maybe_unused max96724_gmsl_speed_set(struct max96724_priv *priv,
 	return ret ? -EIO : 0;
 }
 
-static int max96724_vc_mapping_set(struct max96724_priv *priv, int pipe, int map_no,
-				   int src_vc, enum max96724_data_type src_dt,
-				   int dst_vc, enum max96724_data_type dst_dt)
-{
-	int ret;
-
-	ret = regmap_write(priv->rmap, MAX96724_MIPI_TX_MAP_SRC(pipe, map_no),
-			   (src_vc << 6) | (src_dt & 0x3f));
-	ret |= regmap_write(priv->rmap, MAX96724_MIPI_TX_MAP_DST(pipe, map_no),
-			    (dst_vc << 6) | (dst_dt & 0x3f));
-
-	return ret ? -EIO : 0;
-}
-
-/* Each set bit in the mapping_mask will enable a mapping. */
-static int max96724_vc_mapping_en(struct max96724_priv *priv, int pipe, u16 mapping_mask)
-{
-	int ret;
-
-	ret = regmap_write(priv->rmap, MAX96724_MIPI_TX_MAP_EN_H(pipe), mapping_mask >> 8);
-	ret |= regmap_write(priv->rmap, MAX96724_MIPI_TX_MAP_EN_L(pipe), mapping_mask & 0xff);
-
-	return ret ? -EIO : 0;
-}
-
-/* Each VC src/dst map with a set bit in mapping_mask will be routed to dphy_no. */
-static int max96724_vc_dphy_dst_select(struct max96724_priv *priv, int pipe,
-				       unsigned long *mapping_mask, int dphy_no)
-{
-	int i, bit;
-	int base_dphy_map_addr = MAX96724_MIPI_TX_45(pipe);
-	u8 offs;
-	u8 dphy_map[4] = {0};
-	int ret = 0;
-
-	for_each_set_bit(bit, mapping_mask, 16) {
-		offs = bit / 4;
-		dphy_map[offs] |= dphy_no << ((bit & 0x3) * 2);
-	}
-
-	for (i = 0; i < 4; i++)
-		ret |= regmap_write(priv->rmap, base_dphy_map_addr + i, dphy_map[i]);
-
-	return ret ? -EIO : 0;
-}
-
 static int max96724_assign_pipe_to_mipi_ctrl(struct max96724_priv *priv, int pipe)
 {
 	int ctrl_sel = 0;
@@ -746,12 +705,9 @@ static int max96724_pipe_setup(struct max96724_priv *priv, int pipe,
 	int ret, i;
 	struct v4l2_mbus_framefmt *format;
 	const struct max96724_format_info *info = NULL;
-	unsigned long mapping_mask;
-	u8 dt_vc0;
 	int csi_port = (priv->csi2_video_pipe_mask[0] & BIT(pipe)) ? 0 : 1;
 	u8 pos_shift;
 
-	/* the pixel data is on VC0 */
 	format = v4l2_subdev_state_get_format(state, pipe, 0);
 	if (!format)
 		return -EINVAL;
@@ -776,17 +732,6 @@ static int max96724_pipe_setup(struct max96724_priv *priv, int pipe,
 	ret |= regmap_update_bits(priv->rmap, MAX96724_VIDEO_PIPE_SEL_VIDEO_PIPE_EN,
 				  BIT(pipe), BIT(pipe));
 
-	mapping_mask = 0xf;
-	dt_vc0 = info->data_type;
-
-	ret |= max96724_vc_mapping_en(priv, pipe, mapping_mask);
-	ret |= max96724_vc_mapping_set(priv, pipe, 0, 0, dt_vc0, pipe, dt_vc0);
-	ret |= max96724_vc_mapping_set(priv, pipe, 1, 0, 0x00, pipe, 0x00); /* frame-start */
-	ret |= max96724_vc_mapping_set(priv, pipe, 2, 0, 0x01, pipe, 0x01); /* frame-end */
-	ret |= max96724_vc_mapping_set(priv, pipe, 3, 0, MAX96724_DT_EMBEDDED,
-				       pipe, MAX96724_DT_EMBEDDED);
-
-	ret |= max96724_vc_dphy_dst_select(priv, pipe, &mapping_mask, csi_port == 0 ? 1 : 2);
 	ret |= regmap_update_bits(priv->rmap, MAX96724_MIPI_TX_10(csi_port == 0 ? 1 : 2),
 			CSI2_LANE_CNT_MASK,
 			(priv->csi2_data_lanes[csi_port] - 1) << CSI2_LANE_CNT_SHIFT);
@@ -994,7 +939,7 @@ static int max96724_set_fmt(struct v4l2_subdev *sd, struct v4l2_subdev_state *st
 			continue;
 
 		source_fmt = v4l2_subdev_state_get_format(state, route->source_pad,
-								 route->source_stream);
+							  route->source_stream);
 		if (!source_fmt)
 			return -EINVAL;
 
@@ -1051,17 +996,23 @@ static int max96724_set_routing(struct v4l2_subdev *sd, struct v4l2_subdev_state
 
 static struct v4l2_subdev *max96724_xlate_streams(struct max96724_priv *priv,
 						  struct v4l2_subdev_state *state, u32 src_pad,
-						  u64 src_streams, u32 sink_pad, u64 *sink_streams,
+						  u32 src_stream, u32 *sink_stream,
 						  u32 *remote_pad)
 {
 	struct device *dev = &priv->client->dev;
-	u64 streams;
 	struct v4l2_subdev *remote_sd;
 	struct media_pad *pad;
+	u32 other_stream;
+	u32 sink_pad;
+	int ret;
 
-	streams = v4l2_subdev_state_xlate_streams(state, src_pad, sink_pad, &src_streams);
-	if (!streams)
-		dev_dbg(dev, "no streams found on sink pad\n");
+	ret = v4l2_subdev_routing_find_opposite_end(&state->routing, src_pad,
+						    src_stream, &sink_pad,
+						    &other_stream);
+	if (ret) {
+		dev_err(dev, "failed to find opposite end for pad %u\n", src_pad);
+		return ERR_PTR(ret);
+	}
 
 	pad = media_pad_remote_pad_first(&priv->pads[sink_pad]);
 	if (!pad) {
@@ -1075,7 +1026,7 @@ static struct v4l2_subdev *max96724_xlate_streams(struct max96724_priv *priv,
 		return ERR_PTR(-EPIPE);
 	}
 
-	*sink_streams = streams;
+	*sink_stream = other_stream;
 	*remote_pad = pad->index;
 
 	return remote_sd;
@@ -1089,7 +1040,7 @@ static int max96724_enable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_st
 	struct v4l2_subdev *remote_sd;
 	int ret = 0;
 	u32 remote_pad = 0;
-	u64 sink_streams = 0;
+	u32 sink_stream = 0;
 	u64 sources_mask = streams_mask;
 
 	mutex_lock(&priv->lock);
@@ -1114,8 +1065,8 @@ static int max96724_enable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_st
 		if (pos == -1)
 			break;
 
-		remote_sd = max96724_xlate_streams(priv, state, src_pad, BIT(pos), pos,
-						   &sink_streams, &remote_pad);
+		remote_sd = max96724_xlate_streams(priv, state, src_pad, pos,
+						   &sink_stream, &remote_pad);
 		if (IS_ERR(remote_sd)) {
 			ret = PTR_ERR(remote_sd);
 			goto unlock;
@@ -1123,8 +1074,8 @@ static int max96724_enable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_st
 
 		ret = v4l2_subdev_enable_streams(remote_sd, remote_pad, 0x1);
 		if (ret) {
-			dev_err(dev, "failed to enable streams 0x%llx on '%s':%u: %d\n",
-				sink_streams, remote_sd->name, remote_pad, ret);
+			dev_err(dev, "failed to enable stream %d on '%s':%u: %d\n",
+				sink_stream, remote_sd->name, remote_pad, ret);
 			goto unlock;
 		}
 
@@ -1145,7 +1096,7 @@ static int max96724_disable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_s
 	struct max96724_priv *priv = container_of(sd, struct max96724_priv, sd);
 	struct device *dev = &priv->client->dev;
 	struct v4l2_subdev *remote_sd;
-	u64 sink_streams = 0;
+	u32 sink_stream = 0;
 	u64 sources_mask = streams_mask;
 	u32 remote_pad = 0;
 	int ret = 0;
@@ -1161,8 +1112,8 @@ static int max96724_disable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_s
 		if (pos == -1)
 			break;
 
-		remote_sd = max96724_xlate_streams(priv, state, src_pad, BIT(pos), pos,
-						   &sink_streams, &remote_pad);
+		remote_sd = max96724_xlate_streams(priv, state, src_pad, pos,
+						   &sink_stream, &remote_pad);
 		if (IS_ERR(remote_sd)) {
 			ret = PTR_ERR(remote_sd);
 			goto unlock;
@@ -1171,8 +1122,8 @@ static int max96724_disable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_s
 		ret = v4l2_subdev_disable_streams(remote_sd, remote_pad, 0x1);
 		if (ret) {
 			dev_err(dev,
-				"failed to disable streams 0x%llx on '%s':%u: %d\n",
-				sink_streams, remote_sd->name, remote_pad, ret);
+				"failed to disable streams %d on '%s':%u: %d\n",
+				sink_stream, remote_sd->name, remote_pad, ret);
 			goto unlock;
 		}
 
@@ -1251,13 +1202,7 @@ static int max96724_get_frame_desc(struct v4l2_subdev *sd, unsigned int pad,
 		fd->entry[fd->num_entries].flags = source_entry->flags;
 		fd->entry[fd->num_entries].length = source_entry->length;
 		fd->entry[fd->num_entries].pixelcode = source_entry->pixelcode;
-
-		/*
-		 * TODO: Currently, the sink pad gives the VC number. But we need to fix this
-		 * if we're using the 2nd CSI port as well as we will end up with VC0 and VC1 on
-		 * CSI1 and VC2 and VC3 on CSI2. Should be VC0 and VC1 on CSI2.
-		 */
-		fd->entry[fd->num_entries].bus.csi2.vc = route->sink_pad;
+		fd->entry[fd->num_entries].bus.csi2.vc = source_entry->bus.csi2.vc;
 		fd->entry[fd->num_entries].bus.csi2.dt = source_entry->bus.csi2.dt;
 
 		fd->num_entries++;
@@ -1511,9 +1456,13 @@ static int max96724_probe(struct i2c_client *client)
 
 	i2c_set_clientdata(client, priv);
 
-	ret = devm_regulator_get_enable_optional(dev, "v12p0");
-	if (ret < 0 && ret != -ENODEV)
+	/* Initialize regulator supplies */
+	ret = devm_regulator_bulk_get_enable(dev, ARRAY_SIZE(max96724_supplies),
+					     max96724_supplies);
+	if (ret < 0) {
+		dev_err(dev, "Failed to get and enable regulators: %d\n", ret);
 		return ret;
+	}
 
 	priv->reset_gpio = of_get_named_gpio(dev->of_node, "rst-gpios", 0);
 	if (gpio_is_valid(priv->reset_gpio)) {

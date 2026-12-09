@@ -61,10 +61,10 @@ static void enetc4_pf_set_si_primary_mac(struct enetc_hw *hw, int si,
 
 	if (si != 0) {
 		__raw_writel(upper, hw->port + ENETC4_PSIPMAR0(si));
-		__raw_writew(lower, hw->port + ENETC4_PSIPMAR1(si));
+		__raw_writel(lower, hw->port + ENETC4_PSIPMAR1(si));
 	} else {
 		__raw_writel(upper, hw->port + ENETC4_PMAR0);
-		__raw_writew(lower, hw->port + ENETC4_PMAR1);
+		__raw_writel(lower, hw->port + ENETC4_PMAR1);
 	}
 }
 
@@ -75,7 +75,7 @@ static void enetc4_pf_get_si_primary_mac(struct enetc_hw *hw, int si,
 	u16 lower;
 
 	upper = __raw_readl(hw->port + ENETC4_PSIPMAR0(si));
-	lower = __raw_readw(hw->port + ENETC4_PSIPMAR1(si));
+	lower = __raw_readl(hw->port + ENETC4_PSIPMAR1(si));
 
 	put_unaligned_le32(upper, addr);
 	put_unaligned_le16(lower, addr + 4);
@@ -123,7 +123,7 @@ static void enetc4_pf_set_si_mac_hash_filter(struct enetc_hw *hw, int si,
 	if (type == UC)
 		enetc4_pf_set_si_uc_hash_filter(hw, si, hash);
 	else
-		enetc4_pf_set_si_uc_hash_filter(hw, si, hash);
+		enetc4_pf_set_si_mc_hash_filter(hw, si, hash);
 }
 
 static void enetc4_pf_set_loopback(struct net_device *ndev, bool en)
@@ -430,17 +430,10 @@ static void enetc4_pf_set_si_vlan_promisc(struct enetc_hw *hw, int si, bool en)
 static struct phylink_pcs *enetc4_pf_create_pcs(struct enetc_pf *pf,
 						struct mii_bus *bus)
 {
-	struct device *dev = &pf->si->pdev->dev;
-	int xpcs_ver;
+	int xpcs_ver = DW_XPCS_VER_DEFAULT;
 
-	switch (pf->si->revision) {
-	case ENETC_REV_4_1:
+	if (pf->si->revision == ENETC_REV_4_1)
 		xpcs_ver = DW_XPCS_VER_MX95;
-		break;
-	default:
-		dev_err(dev, "unsupported xpcs version\n");
-		return ERR_PTR(-EOPNOTSUPP);
-	}
 
 	return xpcs_create_mdiodev_with_phy(bus, 0, 16, 0, xpcs_ver, pf->if_mode);
 }
@@ -541,6 +534,9 @@ static void enetc4_default_rings_allocation(struct enetc_pf *pf)
 
 	val = enetc4_psicfgr0_val_construct(false, num_tx_bdr, num_rx_bdr);
 	enetc_port_wr(hw, ENETC4_PSICFGR0(0), val);
+
+	if (!pf->caps.num_vsi)
+		return;
 
 	num_rx_bdr = pf->caps.num_rx_bdr - num_rx_bdr;
 	rx_rem = num_rx_bdr % pf->caps.num_vsi;
@@ -965,6 +961,24 @@ static int enetc4_pf_set_features(struct net_device *ndev,
 	struct enetc_ndev_priv *priv = netdev_priv(ndev);
 	struct enetc_hw *hw = &priv->si->hw;
 
+	if ((changed & NETIF_F_RXHASH) && (features & NETIF_F_RXHASH)) {
+		struct enetc_vlan_to_bdr *v = &priv->vlan_to_bdr;
+		int count;
+
+		/* This and enetc4_setup_vlan_to_bdr() both run under RTNL, so
+		 * the count can't change after being read here.
+		 */
+		mutex_lock(&v->lock);
+		count = v->count;
+		mutex_unlock(&v->lock);
+
+		if (count) {
+			netdev_err(ndev,
+				   "Can't enable RSS while VLAN steering on\n");
+			return -EBUSY;
+		}
+	}
+
 	if (changed & NETIF_F_HW_VLAN_CTAG_FILTER) {
 		bool promisc_en = !(features & NETIF_F_HW_VLAN_CTAG_FILTER);
 
@@ -1109,11 +1123,6 @@ static void enetc4_mac_config(struct enetc_pf *pf, unsigned int mode,
 	case PHY_INTERFACE_MODE_RGMII_RXID:
 	case PHY_INTERFACE_MODE_RGMII_TXID:
 		val |= IFMODE_RGMII;
-		/* We need to enable auto-negotiation for the MAC
-		 * if its RGMII interface support In-Band status.
-		 */
-		if (phylink_autoneg_inband(mode))
-			val |= PM_IF_MODE_ENA;
 		break;
 	case PHY_INTERFACE_MODE_RMII:
 		val |= IFMODE_RMII;
@@ -1219,22 +1228,6 @@ static void enetc4_set_rmii_mac(struct enetc_pf *pf, int speed, int duplex)
 	enetc_port_mac_wr(si, ENETC4_PM_IF_MODE(0), val);
 }
 
-static void enetc4_set_hd_flow_control(struct enetc_pf *pf, bool enable)
-{
-	struct enetc_si *si = pf->si;
-	u32 old_val, val;
-
-	if (!pf->caps.half_duplex)
-		return;
-
-	old_val = enetc_port_mac_rd(si, ENETC4_PM_CMD_CFG(0));
-	val = u32_replace_bits(old_val, enable ? 1 : 0, PM_CMD_CFG_HD_FCEN);
-	if (val == old_val)
-		return;
-
-	enetc_port_mac_wr(si, ENETC4_PM_CMD_CFG(0), val);
-}
-
 static void enetc4_set_rx_pause(struct enetc_pf *pf, bool rx_pause)
 {
 	struct enetc_si *si = pf->si;
@@ -1248,22 +1241,14 @@ static void enetc4_set_rx_pause(struct enetc_pf *pf, bool rx_pause)
 	enetc_port_mac_wr(si, ENETC4_PM_CMD_CFG(0), val);
 }
 
-static void enetc4_set_tx_pause(struct enetc_pf *pf, int num_rxbdr, bool tx_pause)
+static void enetc4_set_tx_pause(struct enetc_pf *pf, bool tx_pause)
 {
+	struct enetc_ndev_priv *priv = netdev_priv(pf->si->ndev);
 	u32 pause_off_thresh = 0, pause_on_thresh = 0;
 	u32 init_quanta = 0, refresh_quanta = 0;
 	struct enetc_hw *hw = &pf->si->hw;
-	u32 rbmr, old_rbmr;
-	int i;
 
-	for (i = 0; i < num_rxbdr; i++) {
-		old_rbmr = enetc_rxbdr_rd(hw, i, ENETC_RBMR);
-		rbmr = u32_replace_bits(old_rbmr, tx_pause ? 1 : 0, ENETC_RBMR_CM);
-		if (rbmr == old_rbmr)
-			continue;
-
-		enetc_rxbdr_wr(hw, i, ENETC_RBMR, rbmr);
-	}
+	enetc_set_congestion_mode(priv, tx_pause);
 
 	if (tx_pause) {
 		/* When the port first enters congestion, send a PAUSE request
@@ -1293,18 +1278,112 @@ static void enetc4_set_tx_pause(struct enetc_pf *pf, int num_rxbdr, bool tx_paus
 	enetc_port_wr(hw, ENETC4_PPAUOFFTR, pause_off_thresh);
 }
 
-static void enetc4_enable_mac(struct enetc_pf *pf, bool en)
+static void enetc4_mac_wait_tx_empty(struct enetc_si *si, int mac)
+{
+	u32 val;
+
+	if (read_poll_timeout(enetc_port_rd, val,
+			      val & PM_IEVENT_TX_EMPTY,
+			      100, 10000, false, &si->hw,
+			      ENETC4_PM_IEVENT(mac)))
+		dev_warn(&si->pdev->dev,
+			 "MAC %d TX is not empty\n", mac);
+}
+
+static void enetc4_mac_tx_graceful_stop(struct enetc_pf *pf)
 {
 	struct enetc_hw *hw = &pf->si->hw;
 	struct enetc_si *si = pf->si;
 	u32 val;
 
-	enetc_port_wr(hw, ENETC4_POR, en ? 0 : POR_TXDIS | POR_RXDIS);
+	val = enetc_port_rd(hw, ENETC4_POR);
+	val |= POR_TXDIS;
+	enetc_port_wr(hw, ENETC4_POR, val);
+
+	if (enetc_is_pseudo_mac(si))
+		return;
+
+	enetc4_mac_wait_tx_empty(si, 0);
+	if (si->hw_features & ENETC_SI_F_QBU)
+		enetc4_mac_wait_tx_empty(si, 1);
 
 	val = enetc_port_mac_rd(si, ENETC4_PM_CMD_CFG(0));
-	val &= ~(PM_CMD_CFG_TX_EN | PM_CMD_CFG_RX_EN);
-	val |= en ? (PM_CMD_CFG_TX_EN | PM_CMD_CFG_RX_EN) : 0;
+	val &= ~PM_CMD_CFG_TX_EN;
+	enetc_port_mac_wr(si, ENETC4_PM_CMD_CFG(0), val);
+}
 
+static void enetc4_mac_tx_enable(struct enetc_pf *pf)
+{
+	struct enetc_hw *hw = &pf->si->hw;
+	struct enetc_si *si = pf->si;
+	u32 val;
+
+	val = enetc_port_mac_rd(si, ENETC4_PM_CMD_CFG(0));
+	val |= PM_CMD_CFG_TX_EN;
+	enetc_port_mac_wr(si, ENETC4_PM_CMD_CFG(0), val);
+
+	val = enetc_port_rd(hw, ENETC4_POR);
+	val &= ~POR_TXDIS;
+	enetc_port_wr(hw, ENETC4_POR, val);
+}
+
+static void enetc4_mac_wait_rx_empty(struct enetc_si *si, int mac)
+{
+	u32 val;
+
+	if (read_poll_timeout(enetc_port_rd, val,
+			      val & PM_IEVENT_RX_EMPTY,
+			      100, 10000, false, &si->hw,
+			      ENETC4_PM_IEVENT(mac)))
+		dev_warn(&si->pdev->dev,
+			 "MAC %d RX is not empty\n", mac);
+}
+
+static void enetc4_mac_rx_graceful_stop(struct enetc_pf *pf)
+{
+	struct enetc_hw *hw = &pf->si->hw;
+	struct enetc_si *si = pf->si;
+	u32 val;
+
+	if (enetc_is_pseudo_mac(si))
+		goto check_rx_busy;
+
+	if (si->hw_features & ENETC_SI_F_QBU) {
+		val = enetc_port_rd(hw, ENETC4_PM_CMD_CFG(1));
+		val &= ~PM_CMD_CFG_RX_EN;
+		enetc_port_wr(hw, ENETC4_PM_CMD_CFG(1), val);
+		enetc4_mac_wait_rx_empty(si, 1);
+	}
+
+	val = enetc_port_rd(hw, ENETC4_PM_CMD_CFG(0));
+	val &= ~PM_CMD_CFG_RX_EN;
+	enetc_port_wr(hw, ENETC4_PM_CMD_CFG(0), val);
+	enetc4_mac_wait_rx_empty(si, 0);
+
+check_rx_busy:
+	if (read_poll_timeout(enetc_port_rd, val,
+			      !(val & PSR_RX_BUSY),
+			      100, 10000, false, hw,
+			      ENETC4_PSR))
+		dev_warn(&si->pdev->dev, "Port RX busy\n");
+
+	val = enetc_port_rd(hw, ENETC4_POR);
+	val |= POR_RXDIS;
+	enetc_port_wr(hw, ENETC4_POR, val);
+}
+
+static void enetc4_mac_rx_enable(struct enetc_pf *pf)
+{
+	struct enetc_hw *hw = &pf->si->hw;
+	struct enetc_si *si = pf->si;
+	u32 val;
+
+	val = enetc_port_rd(hw, ENETC4_POR);
+	val &= ~POR_RXDIS;
+	enetc_port_wr(hw, ENETC4_POR, val);
+
+	val = enetc_port_mac_rd(si, ENETC4_PM_CMD_CFG(0));
+	val |= PM_CMD_CFG_RX_EN;
 	enetc_port_mac_wr(si, ENETC4_PM_CMD_CFG(0), val);
 }
 
@@ -1349,13 +1428,11 @@ static void enetc4_pl_mac_link_up(struct phylink_config *config,
 	struct enetc_pf *pf = phylink_to_enetc_pf(config);
 	struct enetc_si *si = pf->si;
 	struct enetc_ndev_priv *priv;
-	bool hd_fc = false;
 
 	priv = netdev_priv(si->ndev);
 	enetc4_set_port_speed(priv, speed);
 
-	if (!phylink_autoneg_inband(mode) &&
-	    phy_interface_mode_is_rgmii(interface))
+	if (phy_interface_mode_is_rgmii(interface))
 		enetc4_set_rgmii_mac(pf, speed, duplex);
 
 	if (interface == PHY_INTERFACE_MODE_RMII)
@@ -1367,21 +1444,12 @@ static void enetc4_pl_mac_link_up(struct phylink_config *config,
 		 */
 		if (priv->active_offloads & ENETC_F_QBU)
 			tx_pause = false;
-	} else { /* DUPLEX_HALF */
-		if (tx_pause || rx_pause)
-			hd_fc = true;
-
-		/* As per 802.3 annex 31B, PAUSE frames are only supported
-		 * when the link is configured for full duplex operation.
-		 */
-		tx_pause = false;
-		rx_pause = false;
 	}
 
-	enetc4_set_hd_flow_control(pf, hd_fc);
-	enetc4_set_tx_pause(pf, priv->num_rx_rings, tx_pause);
+	enetc4_set_tx_pause(pf, tx_pause);
 	enetc4_set_rx_pause(pf, rx_pause);
-	enetc4_enable_mac(pf, true);
+	enetc4_mac_tx_enable(pf);
+	enetc4_mac_rx_enable(pf);
 
 	if (phy)
 		priv->eee.eee_active = phy_init_eee(phy, true) >= 0;
@@ -1409,7 +1477,8 @@ static void enetc4_pl_mac_link_down(struct phylink_config *config,
 	priv = netdev_priv(ndev);
 	priv->eee.eee_active = false;
 	enetc_eee_mode_set(ndev, priv->eee.eee_active);
-	enetc4_enable_mac(pf, false);
+	enetc4_mac_rx_graceful_stop(pf);
+	enetc4_mac_tx_graceful_stop(pf);
 }
 
 static const struct phylink_mac_ops enetc_pl_mac_ops = {
@@ -1568,9 +1637,7 @@ static int enetc4_pf_netdev_create(struct enetc_si *si)
 
 	priv = netdev_priv(ndev);
 	mutex_init(&priv->mm_lock);
-
-	if (si->pdev->rcec)
-		priv->rcec = si->pdev->rcec;
+	mutex_init(&priv->vlan_to_bdr.lock);
 
 	priv->ref_clk = devm_clk_get_optional(dev, "ref");
 	if (IS_ERR(priv->ref_clk)) {
@@ -1629,6 +1696,7 @@ err_config_si:
 	enetc_free_si_resources(priv);
 err_alloc_si_res:
 err_clk_get:
+	mutex_destroy(&priv->vlan_to_bdr.lock);
 	mutex_destroy(&priv->mm_lock);
 	free_netdev(ndev);
 
@@ -1646,6 +1714,7 @@ static void enetc4_pf_netdev_destroy(struct enetc_si *si)
 	enetc4_link_deinit(priv);
 	enetc_free_msix(priv);
 	enetc_free_si_resources(priv);
+	mutex_destroy(&priv->vlan_to_bdr.lock);
 	mutex_destroy(&priv->mm_lock);
 	free_netdev(ndev);
 }
@@ -1741,58 +1810,6 @@ static const struct enetc_si_ops enetc4_psi_ops = {
 	.set_rss_table = enetc4_set_rss_table,
 };
 
-static bool enetc_is_emdio_consumer(const struct device_node *np)
-{
-	struct device_node *phy_node, *mdio_node;
-
-	/* If the node does not have phy-handle property, then the PF
-	 * does not connect to a PHY, so it is not the EMDIO consumer.
-	 */
-	phy_node = of_parse_phandle(np, "phy-handle", 0);
-	if (!phy_node)
-		return false;
-
-	of_node_put(phy_node);
-
-	/* If the node has phy-handle property and it contains a mdio
-	 * child node, then the PF is not the EMDIO consumer.
-	 */
-	mdio_node = of_get_child_by_name(np, "mdio");
-	if (mdio_node) {
-		of_node_put(mdio_node);
-		return false;
-	}
-
-	return true;
-}
-
-static int enetc_add_emdio_consumer(struct pci_dev *pdev)
-{
-	struct device_node *node = pdev->dev.of_node;
-	struct device *dev = &pdev->dev;
-	struct device_node *phy_node;
-	struct phy_device *phydev;
-	struct device_link *link;
-
-	if (!node || !enetc_is_emdio_consumer(node))
-		return 0;
-
-	phy_node = of_parse_phandle(node, "phy-handle", 0);
-	phydev = of_phy_find_device(phy_node);
-	of_node_put(phy_node);
-	if (!phydev)
-		return -EPROBE_DEFER;
-
-	link = device_link_add(dev, phydev->mdio.bus->parent,
-			       DL_FLAG_PM_RUNTIME |
-			       DL_FLAG_AUTOREMOVE_SUPPLIER);
-	put_device(&phydev->mdio.dev);
-	if (!link)
-		return -EINVAL;
-
-	return 0;
-}
-
 static int enetc4_pf_probe(struct pci_dev *pdev,
 			   const struct pci_device_id *ent)
 {
@@ -1803,10 +1820,6 @@ static int enetc4_pf_probe(struct pci_dev *pdev,
 
 	if (is_enetc_proxy_pf(pdev))
 		return 0;
-
-	err = enetc_add_emdio_consumer(pdev);
-	if (err)
-		return err;
 
 	err = enetc_pci_probe(pdev, KBUILD_MODNAME, sizeof(*pf));
 	if (err)
@@ -2175,8 +2188,8 @@ static int enetc4_pf_resume(struct device *dev)
 			goto err_unlock_rtnl;
 	}
 
-	phylink_resume(priv->phylink);
 	enetc_resume(si->ndev, wol);
+	phylink_resume(priv->phylink);
 	netif_device_attach(si->ndev);
 
 	rtnl_unlock();

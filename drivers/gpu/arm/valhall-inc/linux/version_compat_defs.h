@@ -572,7 +572,7 @@ static inline int of_changeset_add_prop_u32(struct of_changeset *ocs, struct dev
 #endif
 
 #if KERNEL_VERSION(4, 15, 0) <= LINUX_VERSION_CODE
-#ifndef CONFIG_SPARC
+#if !defined(CONFIG_SPARC) && defined(CONFIG_OF)
 static inline int of_property_check_flag(const struct property *p, unsigned long flag)
 {
 	return -EINVAL;
@@ -759,6 +759,13 @@ static inline int of_changeset_add_prop_string_array(struct of_changeset *ocs,
 	kfree(prop.value);
 
 	return ret;
+}
+#endif
+#if (KERNEL_VERSION(6, 19, 0) > LINUX_VERSION_CODE)
+static inline bool dma_fence_check_and_signal(struct dma_fence *fence)
+{
+	dma_fence_signal(fence);
+	return 0;
 }
 #endif
 
